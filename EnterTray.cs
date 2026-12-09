@@ -93,6 +93,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly ToolStripMenuItem autoStart = new ToolStripMenuItem("Start with Windows");
     private readonly ContextMenuStrip menu = new ContextMenuStrip();
     private readonly ButtonWindow button;
+    private readonly ModeList list = new ModeList();
     private readonly NotifyIcon tray;
     private readonly Icon icon;
     private readonly IntPtr iconHandle;
@@ -109,21 +110,24 @@ internal sealed class TrayApp : ApplicationContext
 
         button = new ButtonWindow(RestoredPosition());
         button.SendPressed += Send;
-        button.HidePressed += button.HideButton;
+        button.HidePressed += HideButton;
+        button.MenuPressed += ToggleList;
+        button.DragStarted += list.HideList;
         button.PositionChanged += SavePosition;
         button.FormClosing += (sender, e) =>
         {
             if (e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
-                button.HideButton();
+                HideButton();
             }
         };
+        list.ItemChosen += SetMode;
 
         visibility.Click += (sender, e) =>
         {
             if (button.IsShown)
-                button.HideButton();
+                HideButton();
             else
                 button.ShowAtSavedPosition();
         };
@@ -222,8 +226,29 @@ internal sealed class TrayApp : ApplicationContext
             Warn("Windows could not send the keystroke.");
     }
 
+    private void HideButton()
+    {
+        list.HideList();
+        button.HideButton();
+    }
+
+    // The arrow on the button: open the keystroke list under it, or close it if it is open.
+    private void ToggleList()
+    {
+        if (list.IsShown)
+        {
+            list.HideList();
+            return;
+        }
+        var names = new string[modes.Length];
+        for (int i = 0; i < modes.Length; i++)
+            names[i] = modes[i].Text;
+        list.ShowFor(button.MenuOnScreen, button.Width, button.Font, names, mode);
+    }
+
     private void SetMode(int selected)
     {
+        list.HideList();
         mode = selected;
         if (!TryWrite(SettingsPath, key => key.SetValue("Mode", mode)))
             Warn("Windows did not save the keystroke setting.");
@@ -235,7 +260,7 @@ internal sealed class TrayApp : ApplicationContext
         for (int i = 0; i < modes.Length; i++)
             modes[i].Checked = i == mode;
         button.SetLabel(labels[mode]);
-        tray.Text = Title + " — " + labels[mode];
+        tray.Text = Title + " \u2014 " + labels[mode];
     }
 
     private void Warn(string message)
@@ -342,6 +367,7 @@ internal sealed class TrayApp : ApplicationContext
             icon.Dispose();
             Native.DestroyIcon(iconHandle);
             menu.Dispose();
+            list.Dispose();
             button.Dispose();
         }
         base.Dispose(disposing);
@@ -384,42 +410,23 @@ internal static class IconArt
     }
 }
 
-internal sealed class ButtonWindow : Form
+// A borderless, always-on-top window that never takes the focus: clicking it leaves the
+// window you are typing in active, so keystrokes still go there.
+internal abstract class NoActivateWindow : Form
 {
     private const uint KeepPositionAndSize = 0x0003;
     private const uint KeepZOrder = 0x0004;
     private const uint NoActivate = 0x0010;
-    private const uint ShowWindow = 0x0040;
-    private const uint HideWindow = 0x0080;
+    private const uint ShowWindowFlag = 0x0040;
+    private const uint HideWindowFlag = 0x0080;
     private static readonly IntPtr Topmost = new IntPtr(-1);
 
-    private readonly System.Windows.Forms.Timer dragTimer = new System.Windows.Forms.Timer { Interval = 15 };
-    private readonly Font baseFont = SystemFonts.MessageBoxFont;
-    private Font scaledFont;
-    private Point dragOffset;
-    private Point dragStart;
-    private Point mouseDown;
-    private Rectangle pressed;
-    private IntPtr target;
-    private string label;
-
-    internal event Action<IntPtr> SendPressed;
-    internal event Action HidePressed;
-    internal event Action<Point> PositionChanged;
-
-    internal ButtonWindow(Point location)
+    protected NoActivateWindow()
     {
-        Text = "Enter Tray";
-        AccessibleName = Text;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         DoubleBuffered = true;
-        Font = baseFont;
-        BackColor = SystemColors.Control;
-        Size = new Size(150, 36);
-        Location = location;
-        dragTimer.Tick += DragTick;
     }
 
     protected override bool ShowWithoutActivation { get { return true; } }
@@ -444,6 +451,186 @@ internal sealed class ButtonWindow : Form
         base.WndProc(ref message);
     }
 
+    internal bool IsShown { get { return Native.IsWindowVisible(Handle); } }
+
+    protected void ShowOnTop()
+    {
+        Native.SetWindowPos(Handle, Topmost, 0, 0, 0, 0, KeepPositionAndSize | NoActivate | ShowWindowFlag);
+    }
+
+    protected void HideWindow()
+    {
+        Native.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, KeepPositionAndSize | KeepZOrder | NoActivate | HideWindowFlag);
+    }
+
+    // Logical pixels (at 100% scaling) to this window's pixels on its monitor.
+    protected int Scaled(int width)
+    {
+        return (int)Math.Round(width * Native.GetDpiForWindow(Handle) / 96.0);
+    }
+}
+
+// The list the button's arrow opens, for choosing the keystroke. It is a NoActivateWindow too,
+// so choosing leaves the focus where it was. It closes on a choice, on the arrow, or on a click
+// anywhere else (checked every 50 ms while it is open: it never gets the focus to lose).
+internal sealed class ModeList : NoActivateWindow
+{
+    private const char Check = (char)0x2713;
+    private readonly System.Windows.Forms.Timer outsideClick = new System.Windows.Forms.Timer { Interval = 50 };
+    private string[] items = new string[0];
+    private int selected;
+    private int hot = -1;
+    private Rectangle opener;
+
+    internal event Action<int> ItemChosen;
+
+    internal ModeList()
+    {
+        Text = "Enter Tray keystroke";
+        AccessibleName = Text;
+        BackColor = SystemColors.Window;
+        outsideClick.Tick += CloseOnOutsideClick;
+    }
+
+    // Shows the list under the opener (the arrow, in screen pixels), or above it if there is no room.
+    internal void ShowFor(Rectangle opener, int width, Font font, string[] choices, int current)
+    {
+        this.opener = opener;
+        items = choices;
+        selected = current;
+        hot = -1;
+        Font = font;
+        Rectangle area = Screen.FromRectangle(opener).WorkingArea;
+        Location = new Point(opener.Right - width, opener.Bottom); // on the right monitor before scaling
+        Size = new Size(width, RowHeight * items.Length + 2);
+        int top = opener.Bottom + Height <= area.Bottom ? opener.Bottom : opener.Top - Height;
+        int left = Math.Max(area.Left, Math.Min(opener.Right - Width, area.Right - Width));
+        Location = new Point(left, top);
+        ShowOnTop();
+        // Shown behind WinForms' back (to avoid activation), the window may not get a paint
+        // request soon enough and appear blank; paint it now.
+        Refresh();
+        outsideClick.Start();
+    }
+
+    internal void HideList()
+    {
+        outsideClick.Stop();
+        if (IsShown)
+            HideWindow();
+    }
+
+    private int RowHeight { get { return Scaled(28); } }
+
+    private Rectangle Row(int index)
+    {
+        return new Rectangle(1, 1 + index * RowHeight, Width - 2, RowHeight);
+    }
+
+    private void CloseOnOutsideClick(object sender, EventArgs e)
+    {
+        bool down = Native.GetAsyncKeyState(0x01) < 0 || Native.GetAsyncKeyState(0x02) < 0; // either mouse button
+        Point mouse = Cursor.Position;
+        if (down && !Bounds.Contains(mouse) && !opener.Contains(mouse))
+            HideList();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        int checkWidth = Scaled(26);
+        for (int i = 0; i < items.Length; i++)
+        {
+            Rectangle row = Row(i);
+            bool isHot = i == hot;
+            if (isHot)
+                e.Graphics.FillRectangle(SystemBrushes.Highlight, row);
+            Color color = isHot ? SystemColors.HighlightText : SystemColors.WindowText;
+            TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine;
+            if (i == selected)
+                TextRenderer.DrawText(e.Graphics, Check.ToString(), Font,
+                    new Rectangle(row.Left, row.Top, checkWidth, row.Height), color, flags | TextFormatFlags.HorizontalCenter);
+            TextRenderer.DrawText(e.Graphics, items[i], Font,
+                new Rectangle(row.Left + checkWidth, row.Top, row.Width - checkWidth, row.Height), color, flags);
+        }
+        ControlPaint.DrawBorder(e.Graphics, ClientRectangle, SystemColors.ControlDark, ButtonBorderStyle.Solid);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int index = (e.Y - 1) / Math.Max(1, RowHeight);
+        int next = index >= 0 && index < items.Length ? index : -1;
+        if (next != hot)
+        {
+            hot = next;
+            Invalidate();
+        }
+        Cursor = Cursors.Hand;
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        hot = -1;
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left)
+            return;
+        for (int i = 0; i < items.Length; i++)
+        {
+            if (Row(i).Contains(e.Location))
+            {
+                HideList();
+                if (ItemChosen != null)
+                    ItemChosen(i);
+                return;
+            }
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            outsideClick.Dispose();
+        base.Dispose(disposing);
+    }
+}
+
+// The floating button: a drag handle, the send area, an arrow that opens the keystroke list, and x to hide.
+internal sealed class ButtonWindow : NoActivateWindow
+{
+    private const char DownArrow = (char)0x25BE;
+    private readonly System.Windows.Forms.Timer dragTimer = new System.Windows.Forms.Timer { Interval = 15 };
+    private readonly Font baseFont = SystemFonts.MessageBoxFont;
+    private Font scaledFont;
+    private Point dragOffset;
+    private Point dragStart;
+    private Point mouseDown;
+    private Rectangle pressed;
+    private IntPtr target;
+    private string label;
+
+    internal event Action<IntPtr> SendPressed;
+    internal event Action HidePressed;
+    internal event Action MenuPressed;
+    internal event Action DragStarted;
+    internal event Action<Point> PositionChanged;
+
+    internal ButtonWindow(Point location)
+    {
+        Text = "Enter Tray";
+        AccessibleName = Text;
+        Font = baseFont;
+        BackColor = SystemColors.Control;
+        Size = new Size(176, 36);
+        Location = location;
+        dragTimer.Tick += DragTick;
+    }
+
     internal void SetLabel(string value)
     {
         label = value;
@@ -451,19 +638,20 @@ internal sealed class ButtonWindow : Form
         Invalidate();
     }
 
-    internal bool IsShown { get { return Native.IsWindowVisible(Handle); } }
-
     internal void ShowAtSavedPosition()
     {
         ResizeForDpi();
         KeepOnScreen();
-        Native.SetWindowPos(Handle, Topmost, 0, 0, 0, 0, KeepPositionAndSize | NoActivate | ShowWindow);
+        ShowOnTop();
     }
 
     internal void HideButton()
     {
-        Native.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, KeepPositionAndSize | KeepZOrder | NoActivate | HideWindow);
+        HideWindow();
     }
+
+    // The arrow, in screen pixels: the keystroke list opens under it.
+    internal Rectangle MenuOnScreen { get { return RectangleToScreen(MenuArea); } }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
@@ -471,14 +659,9 @@ internal sealed class ButtonWindow : Form
         ResizeForDpi();
     }
 
-    private int Scaled(int width)
-    {
-        return (int)Math.Round(width * Native.GetDpiForWindow(Handle) / 96.0);
-    }
-
     private void ResizeForDpi()
     {
-        Size = new Size(Scaled(150), Scaled(36));
+        Size = new Size(Scaled(176), Scaled(36));
 
         // Text is drawn at the scale Windows had at sign-in. On a monitor with a different
         // scale, grow or shrink the font to match the button.
@@ -494,16 +677,19 @@ internal sealed class ButtonWindow : Form
 
     private Rectangle Grip { get { return new Rectangle(0, 0, Scaled(27), Height); } }
     private Rectangle Dismiss { get { return new Rectangle(Width - Scaled(30), 0, Scaled(30), Height); } }
-    private Rectangle SendArea { get { return new Rectangle(Grip.Right, 0, Dismiss.Left - Grip.Right, Height); } }
+    private Rectangle MenuArea { get { return new Rectangle(Dismiss.Left - Scaled(24), 0, Scaled(24), Height); } }
+    private Rectangle SendArea { get { return new Rectangle(Grip.Right, 0, MenuArea.Left - Grip.Right, Height); } }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         Point mouse = PointToClient(Cursor.Position);
-        PaintArea(e.Graphics, Grip, "⠿", mouse);
+        PaintArea(e.Graphics, Grip, "\u283F", mouse);
         PaintArea(e.Graphics, SendArea, label, mouse);
-        PaintArea(e.Graphics, Dismiss, "×", mouse);
+        PaintArea(e.Graphics, MenuArea, DownArrow.ToString(), mouse);
+        PaintArea(e.Graphics, Dismiss, "\u00D7", mouse);
         ControlPaint.DrawBorder(e.Graphics, ClientRectangle, SystemColors.ControlDark, ButtonBorderStyle.Solid);
         e.Graphics.DrawLine(SystemPens.ControlDark, Grip.Right, 1, Grip.Right, Height - 2);
+        e.Graphics.DrawLine(SystemPens.ControlDark, MenuArea.Left, 1, MenuArea.Left, Height - 2);
         e.Graphics.DrawLine(SystemPens.ControlDark, Dismiss.Left, 1, Dismiss.Left, Height - 2);
     }
 
@@ -545,10 +731,12 @@ internal sealed class ButtonWindow : Form
             dragStart = Location;
             dragOffset = e.Location;
             dragTimer.Start();
+            if (DragStarted != null)
+                DragStarted();
         }
         else
         {
-            pressed = SendArea.Contains(e.Location) ? SendArea : Dismiss;
+            pressed = SendArea.Contains(e.Location) ? SendArea : MenuArea.Contains(e.Location) ? MenuArea : Dismiss;
             Invalidate();
         }
     }
@@ -571,6 +759,8 @@ internal sealed class ButtonWindow : Form
         target = IntPtr.Zero;
         if (Dismiss.Contains(down) && Dismiss.Contains(e.Location))
             HidePressed();
+        else if (MenuArea.Contains(down) && MenuArea.Contains(e.Location))
+            MenuPressed();
         else if (SendArea.Contains(e.Location) && foreground != IntPtr.Zero)
             SendPressed(foreground);
     }
@@ -630,6 +820,9 @@ internal static class Native
 
     [DllImport("user32.dll")]
     internal static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    internal static extern short GetAsyncKeyState(int key);
 
     [DllImport("user32.dll")]
     internal static extern bool IsWindowVisible(IntPtr window);

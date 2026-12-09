@@ -2,7 +2,7 @@
 
 A small floating button that presses **Enter**, **Shift+Enter** or **Ctrl+Enter** in the window you are typing in, without taking the focus away from it. Handy in chat boxes where Enter and Shift+Enter do different things, or when you would rather click than reach for the keyboard.
 
-![The Enter Tray button, set to Shift+Enter, floating over a chat window](docs/screenshot.png)
+![The Enter Tray button over a chat window, its list open to choose Plain Enter, Shift+Enter (ticked) or Ctrl+Enter](docs/screenshot.png)
 
 ## Get it
 
@@ -16,9 +16,10 @@ The files are not code-signed yet, so Windows SmartScreen may warn the first tim
 ## Use it
 
 - **Click the middle** of the button to press the keystroke in the window in front.
+- **▾** opens a list to switch between **Plain Enter**, **Shift+Enter** and **Ctrl+Enter**. Like the button, it leaves the focus in the window you are typing in.
 - **Drag** it by the `⠿` handle on the left. It remembers where you leave it.
 - **×** hides it. Click the tray icon, or start Enter Tray again, to bring it back.
-- **Right-click the tray icon** to choose the keystroke, turn **Start with Windows** on or off, or exit.
+- **Right-click the tray icon** to choose the keystroke there too, turn **Start with Windows** on or off, or exit.
 
 ![The tray menu with Keystroke expanded: Plain Enter, Shift+Enter (ticked) and Ctrl+Enter](docs/menu.png)
 
