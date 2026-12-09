@@ -20,6 +20,8 @@ The files are not code-signed yet, so Windows SmartScreen may warn the first tim
 - **×** hides it. Click the tray icon, or start Enter Tray again, to bring it back.
 - **Right-click the tray icon** to choose the keystroke, turn **Start with Windows** on or off, or exit.
 
+![The tray menu with Keystroke expanded: Plain Enter, Shift+Enter (ticked) and Ctrl+Enter](docs/menu.png)
+
 Enter Tray cannot press keys in a window that runs as administrator (Windows does not allow it), and says so if you try.
 
 ## Command line
