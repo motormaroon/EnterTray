@@ -2,6 +2,8 @@
 
 A small floating button that presses **Enter**, **Shift+Enter** or **Ctrl+Enter** in the window you are typing in, without taking the focus away from it. Handy in chat boxes where Enter and Shift+Enter do different things, or when you would rather click than reach for the keyboard.
 
+![The Enter Tray button, set to Shift+Enter, floating over a chat window](docs/screenshot.png)
+
 ## Get it
 
 Download from the [Releases](../../releases) page. Both need Windows 10 (version 1703) or later and nothing else.
