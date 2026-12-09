@@ -1,5 +1,5 @@
 # Builds what goes on a GitHub release into dist\:
-#   EnterTray-<version>.zip         the exe and README, to run from any folder
+#   EnterTray-<version>.zip         the exe, README and LICENSE, to run from any folder
 #   EnterTray-Setup-<version>.exe   the installer
 # With -Publish it also creates the release v<version> on GitHub with both attached (needs gh).
 # The version is set in EnterTray.cs.
@@ -15,7 +15,7 @@ $dist = Join-Path $PSScriptRoot 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
 $zip = Join-Path $dist "EnterTray-$version.zip"
-Compress-Archive -Force -DestinationPath $zip -LiteralPath $exe, (Join-Path $PSScriptRoot 'README.md')
+Compress-Archive -Force -DestinationPath $zip -LiteralPath $exe, (Join-Path $PSScriptRoot 'README.md'), (Join-Path $PSScriptRoot 'LICENSE')
 
 if (!$InnoCompiler) { $InnoCompiler = Find-InnoCompiler }
 & $InnoCompiler /Qp (Join-Path $PSScriptRoot 'installer\EnterTray.iss')

@@ -62,7 +62,7 @@ function Uninstall {
 try {
     Install '/TASKS=autostart,desktopicon' 'install.log'
     Check ((Get-FileHash $installedExe).Hash -eq (Get-FileHash (Join-Path $root 'EnterTray.exe')).Hash) 'installs the built exe'
-    Check (Test-Path -LiteralPath (Join-Path $install 'README.md')) 'installs the README'
+    Check ((Test-Path -LiteralPath (Join-Path $install 'README.md')) -and (Test-Path -LiteralPath (Join-Path $install 'LICENSE.txt'))) 'installs the README and LICENSE'
     Check ((Run-Value) -eq $expectedRun) 'Start with Windows entry is the quoted path with --startup, as the app writes it'
     Check ((Get-ItemProperty $uninstallKey).DisplayVersion -eq (Get-Item $installedExe).VersionInfo.ProductVersion) 'registers an uninstaller with the exe version'
     $shell = New-Object -ComObject WScript.Shell

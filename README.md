@@ -44,3 +44,7 @@ Everything uses the C# compiler that comes with Windows; there is no SDK to inst
 ```
 
 The version is set once, in the assembly attributes at the top of `EnterTray.cs`. `make-icon.ps1` redraws `EnterTray.ico` from the same code that draws the tray icon; run it only if the icon's look changes.
+
+## License
+
+[MIT](LICENSE). Use, change and share it freely; keep the license notice with any copy.
