@@ -1,9 +1,10 @@
 # Builds what goes on a GitHub release into dist\:
 #   EnterTray-<version>.zip         the exe, README and LICENSE, to run from any folder
 #   EnterTray-Setup-<version>.exe   the installer
-# With -Publish it also creates the release v<version> on GitHub with both attached (needs gh).
+# With -Publish it also creates the release v<version> on GitHub with both attached (needs gh);
+# -WhatsNew adds a "What's new" paragraph at the top of its notes.
 # The version is set in EnterTray.cs.
-param([switch]$Publish, [string]$InnoCompiler)
+param([switch]$Publish, [string]$WhatsNew, [string]$InnoCompiler)
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'installer\find-inno.ps1')
@@ -34,6 +35,7 @@ Two ways to get Enter Tray $version. Both need Windows 10 (1703) or later and no
 
 Neither file is code-signed yet, so Windows SmartScreen may warn the first time: choose **More info**, then **Run anyway**.
 "@
+    if ($WhatsNew) { $notes = "## What's new`n`n$WhatsNew`n`n## Download`n`n" + $notes }
     gh release create $tag $setup $zip --title "Enter Tray $version" --notes $notes
     if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }
 }
