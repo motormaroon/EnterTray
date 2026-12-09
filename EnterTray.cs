@@ -89,6 +89,12 @@ internal sealed class TrayApp : ApplicationContext
     };
     private readonly int[] modifiers = { 0, 0x10, 0x11 };
     private readonly string[] labels = { "Enter", "Shift+Enter", "Ctrl+Enter" };
+    // Saved as "Theme": 0 Dark (the default, also when unset), 1 Light.
+    private readonly Theme[] themes = { Theme.Dark, Theme.Light };
+    private readonly ToolStripMenuItem[] themeItems = {
+        new ToolStripMenuItem("Dark"),
+        new ToolStripMenuItem("Light")
+    };
     private readonly ToolStripMenuItem visibility = new ToolStripMenuItem();
     private readonly ToolStripMenuItem autoStart = new ToolStripMenuItem("Start with Windows");
     private readonly ContextMenuStrip menu = new ContextMenuStrip();
@@ -101,12 +107,16 @@ internal sealed class TrayApp : ApplicationContext
     private readonly RegisteredWaitHandle exitWait;
     private readonly bool selfElevated = Native.IsElevated(Native.GetCurrentProcess()) == true;
     private int mode;
+    private int theme;
 
     internal TrayApp(bool startup, EventWaitHandle show, EventWaitHandle quit)
     {
         mode = ReadSetting("Mode") ?? 0;
         if (mode < 0 || mode >= modes.Length)
             mode = 0;
+        theme = ReadSetting("Theme") ?? 0;
+        if (theme < 0 || theme >= themes.Length)
+            theme = 0;
 
         button = new ButtonWindow(RestoredPosition());
         button.SendPressed += Send;
@@ -140,6 +150,14 @@ internal sealed class TrayApp : ApplicationContext
             modeMenu.DropDownItems.Add(modes[i]);
         }
         menu.Items.Add(modeMenu);
+        var themeMenu = new ToolStripMenuItem("Theme");
+        for (int i = 0; i < themeItems.Length; i++)
+        {
+            int selected = i;
+            themeItems[i].Click += (sender, e) => SetTheme(selected);
+            themeMenu.DropDownItems.Add(themeItems[i]);
+        }
+        menu.Items.Add(themeMenu);
         menu.Items.Add(autoStart);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (sender, e) => ExitThread());
@@ -166,8 +184,12 @@ internal sealed class TrayApp : ApplicationContext
         exitWait = ThreadPool.RegisterWaitForSingleObject(quit,
             (state, timedOut) => OnUiThread(ExitThread), null, Timeout.Infinite, false);
 
+        // Turning Windows' high-contrast mode on or off changes the colours to draw with.
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+
         RepairStartupPath();
         RefreshMode();
+        ApplyTheme();
         if (!startup)
             button.ShowAtSavedPosition();
     }
@@ -253,6 +275,38 @@ internal sealed class TrayApp : ApplicationContext
         if (!TryWrite(SettingsPath, key => key.SetValue("Mode", mode)))
             Warn("Windows did not save the keystroke setting.");
         RefreshMode();
+    }
+
+    private void SetTheme(int selected)
+    {
+        theme = selected;
+        if (!TryWrite(SettingsPath, key => key.SetValue("Theme", theme)))
+            Warn("Windows did not save the theme setting.");
+        ApplyTheme();
+    }
+
+    private void ApplyTheme()
+    {
+        Theme colors = Theme.Effective(themes[theme]);
+        for (int i = 0; i < themeItems.Length; i++)
+            themeItems[i].Checked = i == theme;
+        button.SetTheme(colors);
+        list.SetTheme(colors);
+        var renderer = new ThemedMenuRenderer(colors);
+        menu.Renderer = renderer;
+        // Each submenu is its own window and keeps the renderer it first opened with: set them too.
+        foreach (ToolStripItem item in menu.Items)
+        {
+            var parent = item as ToolStripMenuItem;
+            if (parent != null && parent.HasDropDownItems)
+                parent.DropDown.Renderer = renderer;
+        }
+    }
+
+    private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == UserPreferenceCategory.Accessibility || e.Category == UserPreferenceCategory.Color)
+            ApplyTheme();
     }
 
     private void RefreshMode()
@@ -360,6 +414,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         if (disposing)
         {
+            SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged; // a static event: unhook or leak
             showWait.Unregister(null);
             exitWait.Unregister(null);
             tray.Visible = false;
@@ -410,6 +465,107 @@ internal static class IconArt
     }
 }
 
+// The colours of the button, its list and the tray menu. Dark (the default) is true black with white
+// text, Light true white with black text: no grey backgrounds. Text against its background is at least
+// 7:1 (WCAG AAA) in every state; lines are at least 6.9:1. Windows' high-contrast mode overrides both
+// with the user's own system colours.
+internal sealed class Theme
+{
+    internal readonly Color Back, Text, Line, Hover, HoverText, Press, PressText;
+
+    private Theme(Color back, Color text, Color line, Color hover, Color hoverText, Color press, Color pressText)
+    {
+        Back = back; Text = text; Line = line;
+        Hover = hover; HoverText = hoverText;
+        Press = press; PressText = pressText;
+    }
+
+    internal static readonly Theme Dark = new Theme(
+        Color.FromArgb(0x00, 0x00, 0x00), Color.FromArgb(0xFF, 0xFF, 0xFF), Color.FromArgb(0xA0, 0xA0, 0xA0),
+        Color.FromArgb(0x1A, 0x3A, 0x5C), Color.FromArgb(0xFF, 0xFF, 0xFF),
+        Color.FromArgb(0x00, 0x5A, 0x9E), Color.FromArgb(0xFF, 0xFF, 0xFF));
+
+    internal static readonly Theme Light = new Theme(
+        Color.FromArgb(0xFF, 0xFF, 0xFF), Color.FromArgb(0x00, 0x00, 0x00), Color.FromArgb(0x5A, 0x5A, 0x5A),
+        Color.FromArgb(0xCC, 0xE4, 0xF7), Color.FromArgb(0x00, 0x00, 0x00),
+        Color.FromArgb(0x00, 0x5A, 0x9E), Color.FromArgb(0xFF, 0xFF, 0xFF));
+
+    // The theme to draw with: the chosen one, unless Windows is in high-contrast mode.
+    internal static Theme Effective(Theme chosen)
+    {
+        if (!SystemInformation.HighContrast)
+            return chosen;
+        return new Theme(SystemColors.Window, SystemColors.WindowText, SystemColors.WindowText,
+            SystemColors.Highlight, SystemColors.HighlightText, SystemColors.Highlight, SystemColors.HighlightText);
+    }
+}
+
+// Draws the tray menu in a Theme: the stock renderer's colours come from the table below, and the
+// text, arrows and check marks (which it would draw in black) are drawn in the theme's text colour.
+internal sealed class ThemedMenuRenderer : ToolStripProfessionalRenderer
+{
+    private const char Check = (char)0x2713;
+    private readonly Theme theme;
+
+    internal ThemedMenuRenderer(Theme theme) : base(new ThemedMenuColors(theme))
+    {
+        this.theme = theme;
+        RoundedEdges = false;
+    }
+
+    private Color TextFor(ToolStripItem item)
+    {
+        return item != null && item.Selected ? theme.HoverText : theme.Text;
+    }
+
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        e.TextColor = TextFor(e.Item);
+        base.OnRenderItemText(e);
+    }
+
+    protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+    {
+        e.ArrowColor = TextFor(e.Item);
+        base.OnRenderArrow(e);
+    }
+
+    protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+    {
+        TextRenderer.DrawText(e.Graphics, Check.ToString(), e.Item.Font, e.ImageRectangle, TextFor(e.Item),
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+    }
+}
+
+internal sealed class ThemedMenuColors : ProfessionalColorTable
+{
+    private readonly Theme theme;
+
+    internal ThemedMenuColors(Theme theme)
+    {
+        this.theme = theme;
+        UseSystemColors = false;
+    }
+
+    public override Color ToolStripDropDownBackground { get { return theme.Back; } }
+    public override Color ImageMarginGradientBegin { get { return theme.Back; } }
+    public override Color ImageMarginGradientMiddle { get { return theme.Back; } }
+    public override Color ImageMarginGradientEnd { get { return theme.Back; } }
+    public override Color MenuBorder { get { return theme.Line; } }
+    public override Color MenuItemBorder { get { return theme.Hover; } }
+    public override Color MenuItemSelected { get { return theme.Hover; } }
+    public override Color MenuItemSelectedGradientBegin { get { return theme.Hover; } }
+    public override Color MenuItemSelectedGradientEnd { get { return theme.Hover; } }
+    public override Color MenuItemPressedGradientBegin { get { return theme.Hover; } }
+    public override Color MenuItemPressedGradientMiddle { get { return theme.Hover; } }
+    public override Color MenuItemPressedGradientEnd { get { return theme.Hover; } }
+    public override Color SeparatorDark { get { return theme.Line; } }
+    public override Color SeparatorLight { get { return theme.Back; } }
+    public override Color CheckBackground { get { return theme.Back; } }
+    public override Color CheckSelectedBackground { get { return theme.Hover; } }
+    public override Color CheckPressedBackground { get { return theme.Hover; } }
+}
+
 // A borderless, always-on-top window that never takes the focus: clicking it leaves the
 // window you are typing in active, so keystrokes still go there.
 internal abstract class NoActivateWindow : Form
@@ -427,6 +583,16 @@ internal abstract class NoActivateWindow : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         DoubleBuffered = true;
+        SetTheme(Theme.Dark);
+    }
+
+    protected Theme Colors { get; private set; }
+
+    internal void SetTheme(Theme theme)
+    {
+        Colors = theme;
+        BackColor = theme.Back;
+        Invalidate();
     }
 
     protected override bool ShowWithoutActivation { get { return true; } }
@@ -488,7 +654,6 @@ internal sealed class ModeList : NoActivateWindow
     {
         Text = "Enter Tray keystroke";
         AccessibleName = Text;
-        BackColor = SystemColors.Window;
         outsideClick.Tick += CloseOnOutsideClick;
     }
 
@@ -543,8 +708,9 @@ internal sealed class ModeList : NoActivateWindow
             Rectangle row = Row(i);
             bool isHot = i == hot;
             if (isHot)
-                e.Graphics.FillRectangle(SystemBrushes.Highlight, row);
-            Color color = isHot ? SystemColors.HighlightText : SystemColors.WindowText;
+                using (var hover = new SolidBrush(Colors.Hover))
+                    e.Graphics.FillRectangle(hover, row);
+            Color color = isHot ? Colors.HoverText : Colors.Text;
             TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine;
             if (i == selected)
                 TextRenderer.DrawText(e.Graphics, Check.ToString(), Font,
@@ -552,7 +718,7 @@ internal sealed class ModeList : NoActivateWindow
             TextRenderer.DrawText(e.Graphics, items[i], Font,
                 new Rectangle(row.Left + checkWidth, row.Top, row.Width - checkWidth, row.Height), color, flags);
         }
-        ControlPaint.DrawBorder(e.Graphics, ClientRectangle, SystemColors.ControlDark, ButtonBorderStyle.Solid);
+        ControlPaint.DrawBorder(e.Graphics, ClientRectangle, Colors.Line, ButtonBorderStyle.Solid);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -625,7 +791,6 @@ internal sealed class ButtonWindow : NoActivateWindow
         Text = "Enter Tray";
         AccessibleName = Text;
         Font = baseFont;
-        BackColor = SystemColors.Control;
         Size = new Size(176, 36);
         Location = location;
         dragTimer.Tick += DragTick;
@@ -687,22 +852,28 @@ internal sealed class ButtonWindow : NoActivateWindow
         PaintArea(e.Graphics, SendArea, label, mouse);
         PaintArea(e.Graphics, MenuArea, DownArrow.ToString(), mouse);
         PaintArea(e.Graphics, Dismiss, "\u00D7", mouse);
-        ControlPaint.DrawBorder(e.Graphics, ClientRectangle, SystemColors.ControlDark, ButtonBorderStyle.Solid);
-        e.Graphics.DrawLine(SystemPens.ControlDark, Grip.Right, 1, Grip.Right, Height - 2);
-        e.Graphics.DrawLine(SystemPens.ControlDark, MenuArea.Left, 1, MenuArea.Left, Height - 2);
-        e.Graphics.DrawLine(SystemPens.ControlDark, Dismiss.Left, 1, Dismiss.Left, Height - 2);
+        ControlPaint.DrawBorder(e.Graphics, ClientRectangle, Colors.Line, ButtonBorderStyle.Solid);
+        using (var line = new Pen(Colors.Line))
+        {
+            e.Graphics.DrawLine(line, Grip.Right, 1, Grip.Right, Height - 2);
+            e.Graphics.DrawLine(line, MenuArea.Left, 1, MenuArea.Left, Height - 2);
+            e.Graphics.DrawLine(line, Dismiss.Left, 1, Dismiss.Left, Height - 2);
+        }
     }
 
-    // Hover lightens an area; holding the mouse down on it shows it in the selection colour.
+    // Hover tints an area; holding the mouse down on it fills it with the pressed colour.
     private void PaintArea(Graphics graphics, Rectangle area, string text, Point mouse)
     {
         bool hot = area.Contains(mouse);
         bool down = hot && area == pressed;
-        if (down)
-            graphics.FillRectangle(SystemBrushes.Highlight, area);
-        else if (hot)
-            graphics.FillRectangle(SystemBrushes.ControlLight, area);
-        TextRenderer.DrawText(graphics, text, Font, area, down ? SystemColors.HighlightText : SystemColors.ControlText,
+        Color ink = Colors.Text;
+        if (down || hot)
+        {
+            using (var fill = new SolidBrush(down ? Colors.Press : Colors.Hover))
+                graphics.FillRectangle(fill, area);
+            ink = down ? Colors.PressText : Colors.HoverText;
+        }
+        TextRenderer.DrawText(graphics, text, Font, area, ink,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
     }
 

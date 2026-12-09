@@ -2,7 +2,7 @@
 
 A small floating button that presses **Enter**, **Shift+Enter** or **Ctrl+Enter** in the window you are typing in, without taking the focus away from it. Handy in chat boxes where Enter and Shift+Enter do different things, or when you would rather click than reach for the keyboard.
 
-![The Enter Tray button over a chat window, its list open to choose Plain Enter, Shift+Enter (ticked) or Ctrl+Enter](docs/screenshot.png)
+![The Enter Tray button in its dark theme over a chat window, its list open to choose Plain Enter, Shift+Enter (ticked) or Ctrl+Enter](docs/screenshot.png)
 
 ## Get it
 
@@ -19,9 +19,13 @@ The files are not code-signed yet, so Windows SmartScreen may warn the first tim
 - **▾** opens a list to switch between **Plain Enter**, **Shift+Enter** and **Ctrl+Enter**. Like the button, it leaves the focus in the window you are typing in.
 - **Drag** it by the `⠿` handle on the left. It remembers where you leave it.
 - **×** hides it. Click the tray icon, or start Enter Tray again, to bring it back.
-- **Right-click the tray icon** to choose the keystroke there too, turn **Start with Windows** on or off, or exit.
+- **Right-click the tray icon** to choose the keystroke there too, pick a **Theme**, turn **Start with Windows** on or off, or exit.
 
 ![The tray menu with Keystroke expanded: Plain Enter, Shift+Enter (ticked) and Ctrl+Enter](docs/menu.png)
+
+**Theme** is **Dark** (the default: white on black) or **Light** (black on white), and applies to the button, its list and the tray menu. Both keep every label at 7:1 contrast or better. In Windows' high-contrast mode, Enter Tray uses your high-contrast colours instead.
+
+![The Enter Tray button in its light theme, its list open](docs/screenshot-light.png)
 
 Enter Tray cannot press keys in a window that runs as administrator (Windows does not allow it), and says so if you try.
 
@@ -35,7 +39,7 @@ Enter Tray cannot press keys in a window that runs as administrator (Windows doe
 
 ## Settings
 
-Settings are kept in the registry under `HKCU\Software\EnterTray`, and Start with Windows under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (value `EnterTray`). Uninstalling removes the startup entry if it belongs to that install, and leaves your settings for a later install or a copy from the zip. To remove them too, delete `HKCU\Software\EnterTray`.
+Settings (keystroke, theme, button position) are kept in the registry under `HKCU\Software\EnterTray`, and Start with Windows under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (value `EnterTray`). Uninstalling removes the startup entry if it belongs to that install, and leaves your settings for a later install or a copy from the zip. To remove them too, delete `HKCU\Software\EnterTray`.
 
 ## Build it
 
