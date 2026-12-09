@@ -1,0 +1,752 @@
+﻿using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+// The one place the version is set: the installer and release script read it from the built exe.
+[assembly: AssemblyTitle("Enter Tray")]
+[assembly: AssemblyProduct("Enter Tray")]
+[assembly: AssemblyDescription("A floating button that presses Enter in the window you are typing in")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyInformationalVersion("1.0.0")]
+
+internal static class EnterTray
+{
+    // Command line:
+    //   (none)     start, or show the button of the copy already running
+    //   --startup  start with the button hidden (used by Start with Windows)
+    //   --exit     close the running copy and wait until it has gone (used by the installer)
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        bool startup = Array.IndexOf(args, "--startup") >= 0;
+        bool exit = Array.IndexOf(args, "--exit") >= 0;
+        bool firstInstance;
+        using (var instance = new Mutex(true, @"Local\EnterTray.Instance", out firstInstance))
+        using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\EnterTray.Show"))
+        using (var quit = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\EnterTray.Exit"))
+        {
+            if (!firstInstance)
+            {
+                if (exit)
+                {
+                    quit.Set();
+                    return WaitForExit(instance) ? 0 : 1;
+                }
+                if (!startup)
+                    show.Set();
+                return 0;
+            }
+            if (exit)
+                return 0; // Nothing was running.
+
+            Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); // Per-monitor DPI awareness v2
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            using (var app = new TrayApp(startup, show, quit))
+                Application.Run(app);
+            instance.ReleaseMutex(); // Lets a waiting --exit know this copy has finished.
+            return 0;
+        }
+    }
+
+    // The running copy holds the mutex until it ends, so getting it means it has gone.
+    private static bool WaitForExit(Mutex instance)
+    {
+        try
+        {
+            if (!instance.WaitOne(10000))
+                return false;
+        }
+        catch (AbandonedMutexException)
+        {
+            // It ended without letting go (it was killed): gone all the same, and the mutex is now ours.
+        }
+        instance.ReleaseMutex();
+        return true;
+    }
+}
+
+internal sealed class TrayApp : ApplicationContext
+{
+    private const string Title = "Enter Tray";
+    private const string SettingsPath = @"Software\EnterTray";
+    private const string RunPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunName = "EnterTray";
+
+    private readonly ToolStripMenuItem[] modes = {
+        new ToolStripMenuItem("Plain Enter"),
+        new ToolStripMenuItem("Shift+Enter"),
+        new ToolStripMenuItem("Ctrl+Enter")
+    };
+    private readonly int[] modifiers = { 0, 0x10, 0x11 };
+    private readonly string[] labels = { "Enter", "Shift+Enter", "Ctrl+Enter" };
+    private readonly ToolStripMenuItem visibility = new ToolStripMenuItem();
+    private readonly ToolStripMenuItem autoStart = new ToolStripMenuItem("Start with Windows");
+    private readonly ContextMenuStrip menu = new ContextMenuStrip();
+    private readonly ButtonWindow button;
+    private readonly NotifyIcon tray;
+    private readonly Icon icon;
+    private readonly IntPtr iconHandle;
+    private readonly RegisteredWaitHandle showWait;
+    private readonly RegisteredWaitHandle exitWait;
+    private readonly bool selfElevated = Native.IsElevated(Native.GetCurrentProcess()) == true;
+    private int mode;
+
+    internal TrayApp(bool startup, EventWaitHandle show, EventWaitHandle quit)
+    {
+        mode = ReadSetting("Mode") ?? 0;
+        if (mode < 0 || mode >= modes.Length)
+            mode = 0;
+
+        button = new ButtonWindow(RestoredPosition());
+        button.SendPressed += Send;
+        button.HidePressed += button.HideButton;
+        button.PositionChanged += SavePosition;
+        button.FormClosing += (sender, e) =>
+        {
+            if (e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                button.HideButton();
+            }
+        };
+
+        visibility.Click += (sender, e) =>
+        {
+            if (button.IsShown)
+                button.HideButton();
+            else
+                button.ShowAtSavedPosition();
+        };
+        menu.Items.Add(visibility);
+        var modeMenu = new ToolStripMenuItem("Keystroke");
+        for (int i = 0; i < modes.Length; i++)
+        {
+            int selected = i;
+            modes[i].Click += (sender, e) => SetMode(selected);
+            modeMenu.DropDownItems.Add(modes[i]);
+        }
+        menu.Items.Add(modeMenu);
+        menu.Items.Add(autoStart);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Exit", null, (sender, e) => ExitThread());
+        menu.Opening += (sender, e) =>
+        {
+            visibility.Text = button.IsShown ? "Hide button" : "Show button";
+            autoStart.Checked = ReadStartupCommand() == StartupCommand;
+        };
+        autoStart.Click += (sender, e) => ToggleStartup();
+
+        icon = DrawIcon(out iconHandle);
+        tray = new NotifyIcon { Icon = icon, ContextMenuStrip = menu, Visible = true };
+        tray.MouseClick += (sender, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+                button.ShowAtSavedPosition();
+        };
+
+        // Another copy signals these events: to show the button, or (--exit) to close.
+        // Windows waits on them for us; the callbacks hand the work to the UI thread.
+        IntPtr created = button.Handle; // BeginInvoke needs the window to exist
+        showWait = ThreadPool.RegisterWaitForSingleObject(show,
+            (state, timedOut) => OnUiThread(button.ShowAtSavedPosition), null, Timeout.Infinite, false);
+        exitWait = ThreadPool.RegisterWaitForSingleObject(quit,
+            (state, timedOut) => OnUiThread(ExitThread), null, Timeout.Infinite, false);
+
+        RepairStartupPath();
+        RefreshMode();
+        if (!startup)
+            button.ShowAtSavedPosition();
+    }
+
+    private string StartupCommand
+    {
+        get { return "\"" + Application.ExecutablePath + "\" --startup"; }
+    }
+
+    private void OnUiThread(MethodInvoker action)
+    {
+        try
+        {
+            button.BeginInvoke(action);
+        }
+        catch (InvalidOperationException)
+        {
+            // The button is already gone: Enter Tray is exiting.
+        }
+    }
+
+    private void ToggleStartup()
+    {
+        bool saved = autoStart.Checked
+            ? TryWrite(RunPath, key => key.DeleteValue(RunName, false))
+            : TryWrite(RunPath, key => key.SetValue(RunName, StartupCommand));
+        if (!saved)
+            Warn("Windows did not save the startup setting.");
+    }
+
+    // If Enter Tray was set to start with Windows and then its folder was moved, the old
+    // entry points at nothing. Point it here instead. A copy run from elsewhere while the
+    // old one still exists (a test build, say) leaves the entry alone.
+    private void RepairStartupPath()
+    {
+        string command = ReadStartupCommand();
+        if (command == null || command == StartupCommand || !command.StartsWith("\"", StringComparison.Ordinal))
+            return;
+        int end = command.IndexOf('"', 1);
+        if (end > 1 && !File.Exists(command.Substring(1, end - 1)))
+            TryWrite(RunPath, key => key.SetValue(RunName, StartupCommand));
+    }
+
+    private void Send(IntPtr target)
+    {
+        if (target == IntPtr.Zero || target == button.Handle || target != Native.GetForegroundWindow())
+            return;
+        // Windows silently drops keystrokes sent to a window running as administrator
+        // from a program that is not, so say so instead of appearing to work.
+        if (!selfElevated && Native.IsWindowElevated(target) == true)
+        {
+            Warn("Enter Tray cannot press keys in a window that runs as administrator.");
+            return;
+        }
+        if (!Native.SendEnter(modifiers[mode]))
+            Warn("Windows could not send the keystroke.");
+    }
+
+    private void SetMode(int selected)
+    {
+        mode = selected;
+        if (!TryWrite(SettingsPath, key => key.SetValue("Mode", mode)))
+            Warn("Windows did not save the keystroke setting.");
+        RefreshMode();
+    }
+
+    private void RefreshMode()
+    {
+        for (int i = 0; i < modes.Length; i++)
+            modes[i].Checked = i == mode;
+        button.SetLabel(labels[mode]);
+        tray.Text = Title + " — " + labels[mode];
+    }
+
+    private void Warn(string message)
+    {
+        tray.ShowBalloonTip(3000, Title, message, ToolTipIcon.Warning);
+    }
+
+    private static Point RestoredPosition()
+    {
+        int? x = ReadSetting("X");
+        int? y = ReadSetting("Y");
+        if (x.HasValue && y.HasValue)
+            return new Point(x.Value, y.Value);
+        Rectangle area = Screen.PrimaryScreen.WorkingArea;
+        return new Point(area.Right - 190, area.Top + 20);
+    }
+
+    private static void SavePosition(Point location)
+    {
+        // Losing the position is harmless: the button just starts at the default spot.
+        TryWrite(SettingsPath, key =>
+        {
+            key.SetValue("X", location.X);
+            key.SetValue("Y", location.Y);
+        });
+    }
+
+    private static int? ReadSetting(string name)
+    {
+        try
+        {
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(SettingsPath))
+            {
+                object value = key == null ? null : key.GetValue(name);
+                return value == null ? (int?)null : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+            }
+        }
+        catch (Exception error)
+        {
+            if (!IsSettingsError(error))
+                throw;
+            return null; // A damaged value counts as unset.
+        }
+    }
+
+    private static string ReadStartupCommand()
+    {
+        try
+        {
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunPath))
+                return key == null ? null : key.GetValue(RunName) as string;
+        }
+        catch (Exception error)
+        {
+            if (!IsSettingsError(error))
+                throw;
+            return null;
+        }
+    }
+
+    private static bool TryWrite(string path, Action<RegistryKey> write)
+    {
+        try
+        {
+            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(path))
+            {
+                if (key == null)
+                    return false;
+                write(key);
+                return true;
+            }
+        }
+        catch (Exception error)
+        {
+            if (!IsSettingsError(error))
+                throw;
+            return false;
+        }
+    }
+
+    private static bool IsSettingsError(Exception error)
+    {
+        return error is FormatException || error is InvalidCastException || error is OverflowException
+            || error is IOException || error is SecurityException || error is UnauthorizedAccessException;
+    }
+
+    private static Icon DrawIcon(out IntPtr handle)
+    {
+        using (Bitmap bitmap = IconArt.Draw(SystemInformation.SmallIconSize.Width))
+        {
+            handle = bitmap.GetHicon();
+            return Icon.FromHandle(handle);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            showWait.Unregister(null);
+            exitWait.Unregister(null);
+            tray.Visible = false;
+            tray.Dispose();
+            icon.Dispose();
+            Native.DestroyIcon(iconHandle);
+            menu.Dispose();
+            button.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}
+
+// A rounded blue square with a white return arrow. The tray icon is drawn at run time at
+// the exact size Windows wants; make-icon.ps1 draws the same art into EnterTray.ico.
+internal static class IconArt
+{
+    internal static Bitmap Draw(int size)
+    {
+        float s = size;
+        var bitmap = new Bitmap(size, size);
+        using (Graphics graphics = Graphics.FromImage(bitmap))
+        using (var fill = new SolidBrush(Color.FromArgb(0, 103, 192)))
+        using (var pen = new Pen(Color.White, Math.Max(1.5f, s / 8)))
+        using (var box = new GraphicsPath())
+        {
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            pen.StartCap = LineCap.Round;
+            pen.EndCap = LineCap.Round;
+            pen.LineJoin = LineJoin.Round;
+
+            float r = s / 2.5f;
+            float edge = s - 1;
+            box.AddArc(0, 0, r, r, 180, 90);
+            box.AddArc(edge - r, 0, r, r, 270, 90);
+            box.AddArc(edge - r, edge - r, r, r, 0, 90);
+            box.AddArc(0, edge - r, r, r, 90, 90);
+            box.CloseFigure();
+            graphics.FillPath(fill, box);
+
+            graphics.DrawLines(pen, new[] {
+                new PointF(.72f * s, .24f * s), new PointF(.72f * s, .6f * s), new PointF(.28f * s, .6f * s) });
+            graphics.DrawLines(pen, new[] {
+                new PointF(.44f * s, .44f * s), new PointF(.28f * s, .6f * s), new PointF(.44f * s, .76f * s) });
+        }
+        return bitmap;
+    }
+}
+
+internal sealed class ButtonWindow : Form
+{
+    private const uint KeepPositionAndSize = 0x0003;
+    private const uint KeepZOrder = 0x0004;
+    private const uint NoActivate = 0x0010;
+    private const uint ShowWindow = 0x0040;
+    private const uint HideWindow = 0x0080;
+    private static readonly IntPtr Topmost = new IntPtr(-1);
+
+    private readonly System.Windows.Forms.Timer dragTimer = new System.Windows.Forms.Timer { Interval = 15 };
+    private readonly Font baseFont = SystemFonts.MessageBoxFont;
+    private Font scaledFont;
+    private Point dragOffset;
+    private Point dragStart;
+    private Point mouseDown;
+    private Rectangle pressed;
+    private IntPtr target;
+    private string label;
+
+    internal event Action<IntPtr> SendPressed;
+    internal event Action HidePressed;
+    internal event Action<Point> PositionChanged;
+
+    internal ButtonWindow(Point location)
+    {
+        Text = "Enter Tray";
+        AccessibleName = Text;
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.Manual;
+        DoubleBuffered = true;
+        Font = baseFont;
+        BackColor = SystemColors.Control;
+        Size = new Size(150, 36);
+        Location = location;
+        dragTimer.Tick += DragTick;
+    }
+
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams parameters = base.CreateParams;
+            parameters.ExStyle |= 0x08000000 | 0x00000080; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+            return parameters;
+        }
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        if (message.Msg == 0x0021) // WM_MOUSEACTIVATE
+        {
+            message.Result = new IntPtr(3); // MA_NOACTIVATE
+            return;
+        }
+        base.WndProc(ref message);
+    }
+
+    internal void SetLabel(string value)
+    {
+        label = value;
+        AccessibleDescription = value;
+        Invalidate();
+    }
+
+    internal bool IsShown { get { return Native.IsWindowVisible(Handle); } }
+
+    internal void ShowAtSavedPosition()
+    {
+        ResizeForDpi();
+        KeepOnScreen();
+        Native.SetWindowPos(Handle, Topmost, 0, 0, 0, 0, KeepPositionAndSize | NoActivate | ShowWindow);
+    }
+
+    internal void HideButton()
+    {
+        Native.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, KeepPositionAndSize | KeepZOrder | NoActivate | HideWindow);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        ResizeForDpi();
+    }
+
+    private int Scaled(int width)
+    {
+        return (int)Math.Round(width * Native.GetDpiForWindow(Handle) / 96.0);
+    }
+
+    private void ResizeForDpi()
+    {
+        Size = new Size(Scaled(150), Scaled(36));
+
+        // Text is drawn at the scale Windows had at sign-in. On a monitor with a different
+        // scale, grow or shrink the font to match the button.
+        float points = baseFont.SizeInPoints * Native.GetDpiForWindow(Handle) / Native.GetDpiForSystem();
+        if (Math.Abs(Font.SizeInPoints - points) < 0.01f)
+            return;
+        Font old = scaledFont;
+        scaledFont = new Font(baseFont.FontFamily, points, baseFont.Style, GraphicsUnit.Point);
+        Font = scaledFont;
+        if (old != null)
+            old.Dispose();
+    }
+
+    private Rectangle Grip { get { return new Rectangle(0, 0, Scaled(27), Height); } }
+    private Rectangle Dismiss { get { return new Rectangle(Width - Scaled(30), 0, Scaled(30), Height); } }
+    private Rectangle SendArea { get { return new Rectangle(Grip.Right, 0, Dismiss.Left - Grip.Right, Height); } }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Point mouse = PointToClient(Cursor.Position);
+        PaintArea(e.Graphics, Grip, "⠿", mouse);
+        PaintArea(e.Graphics, SendArea, label, mouse);
+        PaintArea(e.Graphics, Dismiss, "×", mouse);
+        ControlPaint.DrawBorder(e.Graphics, ClientRectangle, SystemColors.ControlDark, ButtonBorderStyle.Solid);
+        e.Graphics.DrawLine(SystemPens.ControlDark, Grip.Right, 1, Grip.Right, Height - 2);
+        e.Graphics.DrawLine(SystemPens.ControlDark, Dismiss.Left, 1, Dismiss.Left, Height - 2);
+    }
+
+    // Hover lightens an area; holding the mouse down on it shows it in the selection colour.
+    private void PaintArea(Graphics graphics, Rectangle area, string text, Point mouse)
+    {
+        bool hot = area.Contains(mouse);
+        bool down = hot && area == pressed;
+        if (down)
+            graphics.FillRectangle(SystemBrushes.Highlight, area);
+        else if (hot)
+            graphics.FillRectangle(SystemBrushes.ControlLight, area);
+        TextRenderer.DrawText(graphics, text, Font, area, down ? SystemColors.HighlightText : SystemColors.ControlText,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        Cursor = Grip.Contains(e.Location) ? Cursors.SizeAll : Cursors.Hand;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left)
+            return;
+        mouseDown = e.Location;
+        target = SendArea.Contains(e.Location) ? Native.GetForegroundWindow() : IntPtr.Zero;
+        if (Grip.Contains(e.Location))
+        {
+            dragStart = Location;
+            dragOffset = e.Location;
+            dragTimer.Start();
+        }
+        else
+        {
+            pressed = SendArea.Contains(e.Location) ? SendArea : Dismiss;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left)
+            return;
+        pressed = Rectangle.Empty;
+        Invalidate();
+        if (dragTimer.Enabled)
+        {
+            EndDrag();
+            return;
+        }
+
+        Point down = mouseDown;
+        IntPtr foreground = target;
+        target = IntPtr.Zero;
+        if (Dismiss.Contains(down) && Dismiss.Contains(e.Location))
+            HidePressed();
+        else if (SendArea.Contains(e.Location) && foreground != IntPtr.Zero)
+            SendPressed(foreground);
+    }
+
+    private void DragTick(object sender, EventArgs e)
+    {
+        if ((MouseButtons & MouseButtons.Left) == 0)
+        {
+            EndDrag();
+            return;
+        }
+        Point mouse = Cursor.Position;
+        Point next = new Point(mouse.X - dragOffset.X, mouse.Y - dragOffset.Y);
+        if (Location != next)
+            Location = next;
+    }
+
+    private void EndDrag()
+    {
+        dragTimer.Stop();
+        KeepOnScreen();
+        if (Location != dragStart && PositionChanged != null)
+            PositionChanged(Location);
+    }
+
+    private void KeepOnScreen()
+    {
+        Rectangle area = Screen.FromRectangle(Bounds).WorkingArea;
+        Location = new Point(
+            Math.Max(area.Left, Math.Min(Left, area.Right - Width)),
+            Math.Max(area.Top, Math.Min(Top, area.Bottom - Height)));
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            dragTimer.Dispose();
+            baseFont.Dispose();
+            if (scaledFont != null)
+                scaledFont.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}
+
+internal static class Native
+{
+    [DllImport("user32.dll")]
+    internal static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+
+    [DllImport("user32.dll")]
+    internal static extern uint GetDpiForWindow(IntPtr window);
+
+    [DllImport("user32.dll")]
+    internal static extern uint GetDpiForSystem();
+
+    [DllImport("user32.dll")]
+    internal static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    internal static extern bool IsWindowVisible(IntPtr window);
+
+    [DllImport("user32.dll")]
+    internal static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+
+    [DllImport("user32.dll")]
+    internal static extern bool DestroyIcon(IntPtr icon);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+
+    [DllImport("kernel32.dll")]
+    internal static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("advapi32.dll")]
+    private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+
+    [DllImport("advapi32.dll")]
+    private static extern bool GetTokenInformation(IntPtr token, int type, out int value, int length, out int returned);
+
+    [DllImport("user32.dll")]
+    private static extern uint SendInput(uint count, Input[] inputs, int size);
+
+    // Whether the process that owns the window runs as administrator; null if Windows won't say.
+    internal static bool? IsWindowElevated(IntPtr window)
+    {
+        const uint QueryLimitedInformation = 0x1000;
+        uint processId;
+        GetWindowThreadProcessId(window, out processId);
+        if (processId == 0)
+            return null;
+        IntPtr process = OpenProcess(QueryLimitedInformation, false, processId);
+        if (process == IntPtr.Zero)
+            return null;
+        try
+        {
+            return IsElevated(process);
+        }
+        finally
+        {
+            CloseHandle(process);
+        }
+    }
+
+    internal static bool? IsElevated(IntPtr process)
+    {
+        const uint TokenQuery = 0x0008;
+        const int TokenElevation = 20;
+        IntPtr token;
+        if (!OpenProcessToken(process, TokenQuery, out token))
+            return null;
+        try
+        {
+            int elevated, returned;
+            if (!GetTokenInformation(token, TokenElevation, out elevated, sizeof(int), out returned))
+                return null;
+            return elevated != 0;
+        }
+        finally
+        {
+            CloseHandle(token);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Input
+    {
+        internal uint Type;
+        internal InputData Data;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputData
+    {
+        [FieldOffset(0)] internal KeyboardInput Keyboard;
+        [FieldOffset(0)] internal MouseInput Mouse;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KeyboardInput
+    {
+        internal ushort Key, Scan;
+        internal uint Flags, Time;
+        internal UIntPtr ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseInput
+    {
+        internal int X, Y;
+        internal uint MouseData, Flags, Time;
+        internal UIntPtr ExtraInfo;
+    }
+
+    private static Input Key(ushort key, bool release)
+    {
+        return new Input
+        {
+            Type = 1,
+            Data = new InputData { Keyboard = new KeyboardInput { Key = key, Flags = release ? 2U : 0U } }
+        };
+    }
+
+    internal static bool SendEnter(int modifier)
+    {
+        const ushort enter = 0x0D;
+        Input[] keys = modifier == 0
+            ? new[] { Key(enter, false), Key(enter, true) }
+            : new[] { Key((ushort)modifier, false), Key(enter, false), Key(enter, true), Key((ushort)modifier, true) };
+        return SendInput((uint)keys.Length, keys, Marshal.SizeOf(typeof(Input))) == keys.Length;
+    }
+}
