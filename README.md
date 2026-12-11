@@ -2,7 +2,7 @@
 
 A small floating button that presses **Enter**, **Shift+Enter**, **Ctrl+Enter**, **Ctrl+Plus** or **Ctrl+Minus** in the window you are typing in, without taking the focus away from it. Handy in chat boxes where Enter and Shift+Enter do different things, or when you would rather click than reach for the keyboard.
 
-![The Enter Tray button in its dark theme over a chat window, its list open to choose Plain Enter, Shift+Enter (ticked) or Ctrl+Enter](docs/screenshot.png)
+![Enter Tray in dark mode with the collapse arrow, keystroke button, dropdown, and close button](docs/screenshot.png)
 
 ## Get it
 
@@ -18,14 +18,17 @@ The files are not code-signed yet, so Windows SmartScreen may warn the first tim
 - **Click the middle** of the button to press the keystroke in the window in front.
 - **▾** opens a list of keystrokes while leaving focus in the window you are typing in. **Ctrl+Plus** and **Ctrl+Minus** use the numeric keypad `+` and `−` keys.
 - **Drag** it by the `⠿` handle on the left. It remembers where you leave it.
+- **‹** beside the drag handle collapses the bar to one floating icon. Click the icon to expand it, or drag it to move it while collapsed.
 - **×** hides it. Click the tray icon, or start Enter Tray again, to bring it back.
 - **Right-click the tray icon** to choose the keystroke there too, pick a **Theme**, turn **Start with Windows** on or off, or exit.
+
+![Enter Tray collapsed to its blue floating icon](docs/screenshot-collapsed.png)
 
 ![The tray menu with Keystroke expanded: Plain Enter, Shift+Enter (ticked) and Ctrl+Enter](docs/menu.png)
 
 **Theme** is **Dark** (the default: white on black) or **Light** (black on white), and applies to the button, its list and the tray menu. Both keep every label at 7:1 contrast or better. In Windows' high-contrast mode, Enter Tray uses your high-contrast colours instead.
 
-![The Enter Tray button in its light theme, its list open](docs/screenshot-light.png)
+![Enter Tray in light mode with the collapse, dropdown, and close icons](docs/screenshot-light.png)
 
 Enter Tray cannot press keys in a window that runs as administrator (Windows does not allow it), and says so if you try.
 
@@ -43,7 +46,7 @@ Right-click the tray icon and choose **Check for updates** to look for a newer s
 
 To install or upgrade without a progress window, run the installer from PowerShell:
 
-`.\EnterTray-Setup-1.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`
+`.\EnterTray-Setup-x.y.z.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`
 
 To uninstall from the default location without a progress window:
 

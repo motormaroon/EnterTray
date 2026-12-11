@@ -16,9 +16,9 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Enter Tray")]
 [assembly: AssemblyProduct("Enter Tray")]
 [assembly: AssemblyDescription("A floating button that presses Enter in the window you are typing in")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
-[assembly: AssemblyInformationalVersion("1.3.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyInformationalVersion("1.4.0")]
 
 internal static class EnterTray
 {
@@ -131,6 +131,7 @@ internal sealed class TrayApp : ApplicationContext
         button.HidePressed += HideButton;
         button.MenuPressed += ToggleList;
         button.DragStarted += list.HideList;
+        button.Collapsed += list.HideList;
         button.PositionChanged += SavePosition;
         button.FormClosing += (sender, e) =>
         {
@@ -520,11 +521,16 @@ internal static class IconArt
 {
     internal static Bitmap Draw(int size)
     {
+        return DrawWithColors(size, Color.FromArgb(0, 103, 192), Color.White);
+    }
+
+    internal static Bitmap DrawWithColors(int size, Color background, Color foreground)
+    {
         float s = size;
         var bitmap = new Bitmap(size, size);
         using (Graphics graphics = Graphics.FromImage(bitmap))
-        using (var fill = new SolidBrush(Color.FromArgb(0, 103, 192)))
-        using (var pen = new Pen(Color.White, Math.Max(1.5f, s / 8)))
+        using (var fill = new SolidBrush(background))
+        using (var pen = new Pen(foreground, Math.Max(1.5f, s / 8)))
         using (var box = new GraphicsPath())
         {
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -851,10 +857,11 @@ internal sealed class ModeList : NoActivateWindow
     }
 }
 
-// The floating button: a drag handle, the send area, an arrow that opens the keystroke list, and x to hide.
+// The floating controls share one window so collapsing and expanding leave the target focused.
 internal sealed class ButtonWindow : NoActivateWindow
 {
-    private const char DownArrow = (char)0x25BE;
+    private const int ExpandedWidth = 176;
+    private const int ButtonHeight = 36;
     private readonly System.Windows.Forms.Timer dragTimer = new System.Windows.Forms.Timer { Interval = 15 };
     private readonly Font baseFont = SystemFonts.MessageBoxFont;
     private Font scaledFont;
@@ -864,11 +871,14 @@ internal sealed class ButtonWindow : NoActivateWindow
     private Rectangle pressed;
     private IntPtr target;
     private string label;
+    private bool collapsed;
+    private bool dragged;
 
     internal event Action<IntPtr> SendPressed;
     internal event Action HidePressed;
     internal event Action MenuPressed;
     internal event Action DragStarted;
+    internal event Action Collapsed;
     internal event Action<Point> PositionChanged;
 
     internal ButtonWindow(Point location)
@@ -876,7 +886,7 @@ internal sealed class ButtonWindow : NoActivateWindow
         Text = "Enter Tray";
         AccessibleName = Text;
         Font = baseFont;
-        Size = new Size(176, 36);
+        Size = new Size(ExpandedWidth, ButtonHeight);
         Location = location;
         dragTimer.Tick += DragTick;
     }
@@ -884,8 +894,23 @@ internal sealed class ButtonWindow : NoActivateWindow
     internal void SetLabel(string value)
     {
         label = value;
-        AccessibleDescription = value;
+        if (!collapsed)
+            AccessibleDescription = value;
         Invalidate();
+    }
+
+    private void SetCollapsed(bool value)
+    {
+        collapsed = value;
+        AccessibleDescription = collapsed ? "Click to expand Enter Tray. Drag to move it." : label;
+        Point previousPosition = Location;
+        ResizeForDpi();
+        KeepOnScreen();
+        Invalidate();
+        if (Location != previousPosition && PositionChanged != null)
+            PositionChanged(Location);
+        if (collapsed && Collapsed != null)
+            Collapsed();
     }
 
     internal void ShowAtSavedPosition()
@@ -911,7 +936,7 @@ internal sealed class ButtonWindow : NoActivateWindow
 
     private void ResizeForDpi()
     {
-        Size = new Size(Scaled(176), Scaled(36));
+        Size = new Size(Scaled(collapsed ? ButtonHeight : ExpandedWidth), Scaled(ButtonHeight));
 
         // Text is drawn at the scale Windows had at sign-in. On a monitor with a different
         // scale, grow or shrink the font to match the button.
@@ -926,38 +951,73 @@ internal sealed class ButtonWindow : NoActivateWindow
     }
 
     private Rectangle Grip { get { return new Rectangle(0, 0, Scaled(27), Height); } }
+    private Rectangle CollapseArea { get { return new Rectangle(Grip.Right, 0, Scaled(18), Height); } }
     private Rectangle Dismiss { get { return new Rectangle(Width - Scaled(30), 0, Scaled(30), Height); } }
     private Rectangle MenuArea { get { return new Rectangle(Dismiss.Left - Scaled(24), 0, Scaled(24), Height); } }
-    private Rectangle SendArea { get { return new Rectangle(Grip.Right, 0, MenuArea.Left - Grip.Right, Height); } }
+    private Rectangle SendArea { get { return new Rectangle(CollapseArea.Right, 0, MenuArea.Left - CollapseArea.Right, Height); } }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         Point mouse = PointToClient(Cursor.Position);
-        PaintArea(e.Graphics, Grip, "\u283F", mouse);
-        PaintArea(e.Graphics, SendArea, label, mouse);
-        PaintArea(e.Graphics, MenuArea, DownArrow.ToString(), mouse);
-        PaintArea(e.Graphics, Dismiss, "\u00D7", mouse);
+        Graphics graphics = e.Graphics;
+        if (collapsed)
+        {
+            Color ink = PaintBackground(graphics, ClientRectangle, mouse);
+            int size = Scaled(24);
+            using (Bitmap art = SystemInformation.HighContrast
+                ? IconArt.DrawWithColors(size, ink, Colors.Back)
+                : IconArt.Draw(size))
+                graphics.DrawImageUnscaled(art, (Width - size) / 2, (Height - size) / 2);
+            ControlPaint.DrawBorder(graphics, ClientRectangle, Colors.Line, ButtonBorderStyle.Solid);
+            return;
+        }
+
+        PaintText(graphics, Grip, "\u283F", mouse);
+        PaintText(graphics, SendArea, label, mouse);
+        Color collapseInk = PaintBackground(graphics, CollapseArea, mouse);
+        Color menuInk = PaintBackground(graphics, MenuArea, mouse);
+        Color dismissInk = PaintBackground(graphics, Dismiss, mouse);
         ControlPaint.DrawBorder(e.Graphics, ClientRectangle, Colors.Line, ButtonBorderStyle.Solid);
         using (var line = new Pen(Colors.Line))
         {
-            e.Graphics.DrawLine(line, Grip.Right, 1, Grip.Right, Height - 2);
-            e.Graphics.DrawLine(line, MenuArea.Left, 1, MenuArea.Left, Height - 2);
-            e.Graphics.DrawLine(line, Dismiss.Left, 1, Dismiss.Left, Height - 2);
+            foreach (int x in new[] { CollapseArea.Left, SendArea.Left, MenuArea.Left, Dismiss.Left })
+                graphics.DrawLine(line, x, 1, x, Height - 2);
         }
+
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        DrawStroke(graphics, CollapseArea, collapseInk, new PointF(2.5f, -5), new PointF(-2.5f, 0), new PointF(2.5f, 5));
+        DrawStroke(graphics, MenuArea, menuInk, new PointF(-6, -3), new PointF(0, 3), new PointF(6, -3));
+        DrawStroke(graphics, Dismiss, dismissInk, new PointF(-5.5f, -5.5f), new PointF(5.5f, 5.5f));
+        DrawStroke(graphics, Dismiss, dismissInk, new PointF(-5.5f, 5.5f), new PointF(5.5f, -5.5f));
+    }
+
+    private void DrawStroke(Graphics graphics, Rectangle area, Color color, params PointF[] points)
+    {
+        float scale = DeviceDpi / 96f;
+        float centerX = area.Left + area.Width / 2f;
+        float centerY = area.Top + area.Height / 2f;
+        for (int i = 0; i < points.Length; i++)
+            points[i] = new PointF(centerX + points[i].X * scale, centerY + points[i].Y * scale);
+        using (var pen = new Pen(color, 2.25f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            graphics.DrawLines(pen, points);
     }
 
     // Hover tints an area; holding the mouse down on it fills it with the pressed colour.
-    private void PaintArea(Graphics graphics, Rectangle area, string text, Point mouse)
+    private Color PaintBackground(Graphics graphics, Rectangle area, Point mouse)
     {
         bool hot = area.Contains(mouse);
-        bool down = hot && area == pressed;
-        Color ink = Colors.Text;
-        if (down || hot)
-        {
-            using (var fill = new SolidBrush(down ? Colors.Press : Colors.Hover))
-                graphics.FillRectangle(fill, area);
-            ink = down ? Colors.PressText : Colors.HoverText;
-        }
+        if (!hot)
+            return Colors.Text;
+
+        bool down = area == pressed;
+        using (var fill = new SolidBrush(down ? Colors.Press : Colors.Hover))
+            graphics.FillRectangle(fill, area);
+        return down ? Colors.PressText : Colors.HoverText;
+    }
+
+    private void PaintText(Graphics graphics, Rectangle area, string text, Point mouse)
+    {
+        Color ink = PaintBackground(graphics, area, mouse);
         TextRenderer.DrawText(graphics, text, Font, area, ink,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
     }
@@ -965,7 +1025,8 @@ internal sealed class ButtonWindow : NoActivateWindow
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        Cursor = Grip.Contains(e.Location) ? Cursors.SizeAll : Cursors.Hand;
+        Cursor = (!collapsed && Grip.Contains(e.Location)) || (dragged && dragTimer.Enabled)
+            ? Cursors.SizeAll : Cursors.Hand;
         Invalidate();
     }
 
@@ -981,20 +1042,26 @@ internal sealed class ButtonWindow : NoActivateWindow
         if (e.Button != MouseButtons.Left)
             return;
         mouseDown = e.Location;
-        target = SendArea.Contains(e.Location) ? Native.GetForegroundWindow() : IntPtr.Zero;
-        if (Grip.Contains(e.Location))
+        target = !collapsed && SendArea.Contains(e.Location) ? Native.GetForegroundWindow() : IntPtr.Zero;
+        dragged = false;
+        pressed = Rectangle.Empty;
+        if (collapsed || Grip.Contains(e.Location))
         {
             dragStart = Location;
             dragOffset = e.Location;
             dragTimer.Start();
-            if (DragStarted != null)
+            if (collapsed)
+                pressed = ClientRectangle;
+            else if (DragStarted != null)
                 DragStarted();
         }
+        else if (CollapseArea.Contains(e.Location))
+            pressed = CollapseArea;
+        else if (SendArea.Contains(e.Location))
+            pressed = SendArea;
         else
-        {
-            pressed = SendArea.Contains(e.Location) ? SendArea : MenuArea.Contains(e.Location) ? MenuArea : Dismiss;
-            Invalidate();
-        }
+            pressed = MenuArea.Contains(e.Location) ? MenuArea : Dismiss;
+        Invalidate();
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
@@ -1002,8 +1069,19 @@ internal sealed class ButtonWindow : NoActivateWindow
         base.OnMouseUp(e);
         if (e.Button != MouseButtons.Left)
             return;
+        Rectangle previousPress = pressed;
         pressed = Rectangle.Empty;
         Invalidate();
+        if (collapsed)
+        {
+            if (dragTimer.Enabled)
+                EndDrag();
+            if (!dragged && previousPress == ClientRectangle && ClientRectangle.Contains(e.Location))
+                SetCollapsed(false);
+            Cursor = Cursors.Hand;
+            return;
+        }
+
         if (dragTimer.Enabled)
         {
             EndDrag();
@@ -1013,11 +1091,13 @@ internal sealed class ButtonWindow : NoActivateWindow
         Point down = mouseDown;
         IntPtr foreground = target;
         target = IntPtr.Zero;
-        if (Dismiss.Contains(down) && Dismiss.Contains(e.Location))
+        if (CollapseArea.Contains(down) && CollapseArea.Contains(e.Location))
+            SetCollapsed(true);
+        else if (Dismiss.Contains(down) && Dismiss.Contains(e.Location) && HidePressed != null)
             HidePressed();
-        else if (MenuArea.Contains(down) && MenuArea.Contains(e.Location))
+        else if (MenuArea.Contains(down) && MenuArea.Contains(e.Location) && MenuPressed != null)
             MenuPressed();
-        else if (SendArea.Contains(e.Location) && foreground != IntPtr.Zero)
+        else if (SendArea.Contains(e.Location) && foreground != IntPtr.Zero && SendPressed != null)
             SendPressed(foreground);
     }
 
@@ -1030,6 +1110,16 @@ internal sealed class ButtonWindow : NoActivateWindow
         }
         Point mouse = Cursor.Position;
         Point next = new Point(mouse.X - dragOffset.X, mouse.Y - dragOffset.Y);
+        if (collapsed && !dragged)
+        {
+            Size threshold = SystemInformation.DragSize;
+            var deadZone = new Rectangle(dragStart.X - threshold.Width / 2, dragStart.Y - threshold.Height / 2,
+                threshold.Width, threshold.Height);
+            if (deadZone.Contains(next))
+                return;
+            dragged = true;
+            Cursor = Cursors.SizeAll;
+        }
         if (Location != next)
             Location = next;
     }
@@ -1037,6 +1127,8 @@ internal sealed class ButtonWindow : NoActivateWindow
     private void EndDrag()
     {
         dragTimer.Stop();
+        if (collapsed && !dragged)
+            return;
         KeepOnScreen();
         if (Location != dragStart && PositionChanged != null)
             PositionChanged(Location);
