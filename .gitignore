@@ -1,3 +1,5 @@
 EnterTray.exe
 dist/
 .installer-validation/
+EnterTray.settings.json
+EnterTray.settings.json.*.tmp

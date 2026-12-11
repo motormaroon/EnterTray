@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Security;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -65,15 +66,25 @@ internal sealed class UpdateRelease
 
     internal static string GetInstalledDirectory(string executable)
     {
-        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(UninstallKey))
+        try
         {
-            string directory = key == null ? null : key.GetValue("InstallLocation") as string;
-            if (string.IsNullOrWhiteSpace(directory))
-                return null;
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(UninstallKey))
+            {
+                string directory = key == null ? null : key.GetValue("InstallLocation") as string;
+                if (string.IsNullOrWhiteSpace(directory))
+                    return null;
 
-            string installedExe = Path.GetFullPath(Path.Combine(directory, "EnterTray.exe"));
-            return string.Equals(installedExe, Path.GetFullPath(executable), StringComparison.OrdinalIgnoreCase)
-                ? Path.GetDirectoryName(installedExe) : null;
+                string installedExe = Path.GetFullPath(Path.Combine(directory, "EnterTray.exe"));
+                return string.Equals(installedExe, Path.GetFullPath(executable), StringComparison.OrdinalIgnoreCase)
+                    ? Path.GetDirectoryName(installedExe) : null;
+            }
+        }
+        catch (Exception error)
+        {
+            if (!(error is ArgumentException) && !(error is NotSupportedException) && !(error is IOException)
+                && !(error is UnauthorizedAccessException) && !(error is SecurityException))
+                throw;
+            return null;
         }
     }
 

@@ -18,7 +18,7 @@ The files are not code-signed yet, so Windows SmartScreen may warn the first tim
 - **Click the middle** of the button to press the keystroke in the window in front.
 - **▾** opens the keystroke list and keeps focus in the active window. **Plain Enter**, **Shift+Enter**, and **Ctrl+Enter** appear above the divider. **Ctrl+Plus** and **Ctrl+Minus** appear below it and use the numeric keypad keys, often used to zoom in and out.
 - **Drag** it by the `⠿` handle on the left. It remembers where you leave it.
-- **‹** beside the drag handle collapses the bar to one floating icon. Click the icon to expand it, or drag it to move it while collapsed.
+- Use the arrow beside the drag handle to collapse the bar toward the nearest side of the screen. Click the floating icon to expand the bar from the same end, or drag the icon to move it.
 - **×** hides it. Click the tray icon, or start Enter Tray again, to bring it back.
 - **Right-click the tray icon** to choose a keystroke, pick a **Theme**, set how Enter Tray starts with Windows, or exit.
 
@@ -63,7 +63,11 @@ To uninstall from the default location without a progress window:
 
 ## Settings
 
-Settings (keystroke, theme, button position) are kept in the registry under `HKCU\Software\EnterTray`, and Start with Windows under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (value `EnterTray`). Uninstalling removes the startup entry if it belongs to that install, and leaves your settings for a later install or a copy from the zip. To remove them too, delete `HKCU\Software\EnterTray`.
+The portable ZIP keeps the keystroke, theme, and button position in `EnterTray.settings.json` next to `EnterTray.exe`. Keep the file with the executable when you move the folder or replace the executable with a newer version. The first launch without a settings file copies any preferences from older versions into the file.
+
+Installed copies keep preferences in `HKCU\Software\EnterTray`. Uninstalling preserves those preferences for a later install. To clear them, delete that key.
+
+**Start with Windows** manages the Windows sign-in entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (value `EnterTray`) for either edition. Uninstalling removes the entry when it belongs to that installation.
 
 Enter Tray reads the keystroke, theme and button position saved by ScreenEnter. If you switch using the installer, it preselects Start with Windows when ScreenEnter had it enabled and points the startup entry at Enter Tray when that option is selected.
 

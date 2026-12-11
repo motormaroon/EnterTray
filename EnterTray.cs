@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -21,6 +22,15 @@ using Microsoft.Win32;
 [assembly: AssemblyInformationalVersion("1.5.0")]
 
 internal enum StartupMode { Off, Visible, Minimized, Hidden }
+
+internal sealed class PortableSettings
+{
+    internal const string FileName = "EnterTray.settings.json";
+    public int? Mode { get; set; }
+    public int? Theme { get; set; }
+    public int? X { get; set; }
+    public int? Y { get; set; }
+}
 
 internal static class EnterTray
 {
@@ -130,15 +140,23 @@ internal sealed class TrayApp : ApplicationContext
     private readonly RegisteredWaitHandle showWait;
     private readonly RegisteredWaitHandle exitWait;
     private readonly bool selfElevated = Native.IsElevated(Native.GetCurrentProcess()) == true;
+    private readonly string portableSettingsPath;
+    private readonly PortableSettings portableSettings;
     private int mode;
     private int theme;
 
     internal TrayApp(StartupMode startup, EventWaitHandle show, EventWaitHandle quit)
     {
-        mode = ReadSetting("Mode") ?? 0;
+        if (UpdateRelease.GetInstalledDirectory(Application.ExecutablePath) == null)
+        {
+            portableSettingsPath = Path.Combine(Application.StartupPath, PortableSettings.FileName);
+            portableSettings = LoadPortableSettings(portableSettingsPath);
+        }
+
+        mode = (portableSettings == null ? ReadSetting("Mode") : portableSettings.Mode) ?? 0;
         if (mode < 0 || mode >= modes.Length)
             mode = 0;
-        theme = ReadSetting("Theme", ParseTheme) ?? 0;
+        theme = (portableSettings == null ? ReadSetting("Theme", ParseTheme) : portableSettings.Theme) ?? 0;
         if (theme < 0 || theme >= themes.Length)
             theme = 0;
 
@@ -326,7 +344,12 @@ internal sealed class TrayApp : ApplicationContext
     {
         list.HideList();
         mode = selected;
-        if (!TryWrite(SettingsPath, key => key.SetValue("Mode", mode)))
+        if (portableSettings != null)
+        {
+            portableSettings.Mode = mode;
+            SavePortableSettings();
+        }
+        else if (!TryWrite(SettingsPath, key => key.SetValue("Mode", mode)))
             Warn("Windows did not save the keystroke setting.");
         RefreshMode();
     }
@@ -334,7 +357,12 @@ internal sealed class TrayApp : ApplicationContext
     private void SetTheme(int selected)
     {
         theme = selected;
-        if (!TryWrite(SettingsPath, key => key.SetValue("Theme", theme)))
+        if (portableSettings != null)
+        {
+            portableSettings.Theme = theme;
+            SavePortableSettings();
+        }
+        else if (!TryWrite(SettingsPath, key => key.SetValue("Theme", theme)))
             Warn("Windows did not save the theme setting.");
         ApplyTheme();
     }
@@ -439,24 +467,99 @@ internal sealed class TrayApp : ApplicationContext
         }
     }
 
-    private static Point RestoredPosition()
+    private Point RestoredPosition()
     {
-        int? x = ReadSetting("X");
-        int? y = ReadSetting("Y");
+        int? x = portableSettings == null ? ReadSetting("X") : portableSettings.X;
+        int? y = portableSettings == null ? ReadSetting("Y") : portableSettings.Y;
         if (x.HasValue && y.HasValue)
             return new Point(x.Value, y.Value);
         Rectangle area = Screen.PrimaryScreen.WorkingArea;
         return new Point(area.Right - 190, area.Top + 20);
     }
 
-    private static void SavePosition(Point location)
+    private void SavePosition(Point location)
     {
+        if (portableSettings != null)
+        {
+            portableSettings.X = location.X;
+            portableSettings.Y = location.Y;
+            SavePortableSettings();
+            return;
+        }
+
         // Losing the position is harmless: the button just starts at the default spot.
         TryWrite(SettingsPath, key =>
         {
             key.SetValue("X", location.X);
             key.SetValue("Y", location.Y);
         });
+    }
+
+    private void SavePortableSettings()
+    {
+        if (!TryWritePortableSettings(portableSettingsPath, portableSettings))
+            Warn("Enter Tray could not save " + PortableSettings.FileName + ". Check that its folder is writable.");
+    }
+
+    private static PortableSettings LoadPortableSettings(string path)
+    {
+        try
+        {
+            return new JavaScriptSerializer().Deserialize<PortableSettings>(File.ReadAllText(path))
+                ?? new PortableSettings();
+        }
+        catch (FileNotFoundException)
+        {
+            // Older portable copies shared these values with the installed app.
+            var settings = new PortableSettings
+            {
+                Mode = ReadSetting("Mode"),
+                Theme = ReadSetting("Theme", ParseTheme),
+                X = ReadSetting("X"),
+                Y = ReadSetting("Y")
+            };
+            TryWritePortableSettings(path, settings);
+            return settings;
+        }
+        catch (Exception error)
+        {
+            if (!IsSettingsError(error) && !(error is ArgumentException) && !(error is InvalidOperationException))
+                throw;
+            return new PortableSettings();
+        }
+    }
+
+    private static bool TryWritePortableSettings(string path, PortableSettings settings)
+    {
+        // Keep the last complete settings file if the app or filesystem stops mid-write.
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, new JavaScriptSerializer().Serialize(settings));
+            if (File.Exists(path))
+                File.Replace(temporary, path, null);
+            else
+                File.Move(temporary, path);
+            return true;
+        }
+        catch (Exception error)
+        {
+            if (!IsSettingsError(error))
+                throw;
+            return false;
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(temporary);
+            }
+            catch (Exception error)
+            {
+                if (!IsSettingsError(error))
+                    throw;
+            }
+        }
     }
 
     private static int ParseTheme(object value)
@@ -926,6 +1029,7 @@ internal sealed class ButtonWindow : NoActivateWindow
     private IntPtr target;
     private string label;
     private bool collapsed;
+    private bool anchorRight;
     private bool dragged;
 
     internal event Action<IntPtr> SendPressed;
@@ -955,14 +1059,25 @@ internal sealed class ButtonWindow : NoActivateWindow
 
     internal void SetCollapsed(bool value)
     {
+        if (collapsed == value)
+            return;
+
+        Point previousPosition = ExpandedPosition();
+        if (value)
+        {
+            ResizeForDpi();
+            KeepOnScreen();
+            anchorRight = IsOnRightSide();
+        }
+
         collapsed = value;
         AccessibleDescription = collapsed ? "Click to expand Enter Tray. Drag to move it." : label;
-        Point previousPosition = Location;
-        ResizeForDpi();
+        ResizeForDpi(anchorRight);
         KeepOnScreen();
         Invalidate();
-        if (Location != previousPosition && PositionChanged != null)
-            PositionChanged(Location);
+        Point position = ExpandedPosition();
+        if (position != previousPosition && PositionChanged != null)
+            PositionChanged(position);
         if (collapsed && Collapsed != null)
             Collapsed();
     }
@@ -988,9 +1103,10 @@ internal sealed class ButtonWindow : NoActivateWindow
         ResizeForDpi();
     }
 
-    private void ResizeForDpi()
+    private void ResizeForDpi(bool keepRight = false)
     {
-        Size = new Size(Scaled(collapsed ? ButtonHeight : ExpandedWidth), Scaled(ButtonHeight));
+        int width = Scaled(collapsed ? ButtonHeight : ExpandedWidth);
+        SetBounds(keepRight ? Right - width : Left, Top, width, Scaled(ButtonHeight));
 
         // Text is drawn at the scale Windows had at sign-in. On a monitor with a different
         // scale, grow or shrink the font to match the button.
@@ -1039,7 +1155,8 @@ internal sealed class ButtonWindow : NoActivateWindow
         }
 
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        DrawStroke(graphics, CollapseArea, collapseInk, new PointF(2.5f, -5), new PointF(-2.5f, 0), new PointF(2.5f, 5));
+        float tail = IsOnRightSide() ? -2.5f : 2.5f;
+        DrawStroke(graphics, CollapseArea, collapseInk, new PointF(tail, -5), new PointF(-tail, 0), new PointF(tail, 5));
         DrawStroke(graphics, MenuArea, menuInk, new PointF(-6, -3), new PointF(0, 3), new PointF(6, -3));
         DrawStroke(graphics, Dismiss, dismissInk, new PointF(-5.5f, -5.5f), new PointF(5.5f, 5.5f));
         DrawStroke(graphics, Dismiss, dismissInk, new PointF(-5.5f, 5.5f), new PointF(5.5f, -5.5f));
@@ -1184,15 +1301,39 @@ internal sealed class ButtonWindow : NoActivateWindow
         if (collapsed && !dragged)
             return;
         KeepOnScreen();
-        if (Location != dragStart && PositionChanged != null)
-            PositionChanged(Location);
+        if (Location == dragStart)
+            return;
+        if (collapsed)
+            anchorRight = IsOnRightSide();
+        if (PositionChanged != null)
+            PositionChanged(ExpandedPosition());
+    }
+
+    private bool IsOnRightSide()
+    {
+        Rectangle area = Screen.FromRectangle(Bounds).WorkingArea;
+        return Left + Width / 2 >= area.Left + area.Width / 2;
+    }
+
+    // Save the full bar's position even when the user moves the smaller icon.
+    private Point ExpandedPosition()
+    {
+        if (!collapsed)
+            return Location;
+        int width = Scaled(ExpandedWidth);
+        return FitOnScreen(anchorRight ? Right - width : Left, width);
     }
 
     private void KeepOnScreen()
     {
+        Location = FitOnScreen(Left, Width);
+    }
+
+    private Point FitOnScreen(int left, int width)
+    {
         Rectangle area = Screen.FromRectangle(Bounds).WorkingArea;
-        Location = new Point(
-            Math.Max(area.Left, Math.Min(Left, area.Right - Width)),
+        return new Point(
+            Math.Max(area.Left, Math.Min(left, area.Right - width)),
             Math.Max(area.Top, Math.Min(Top, area.Bottom - Height)));
     }
 
