@@ -70,6 +70,7 @@ const
 
 var
   WasRunning: Boolean;
+  StartupTaskInitialized: Boolean;
 
 function StartupCommand(const Arguments: String): String;
 begin
@@ -119,19 +120,32 @@ begin
   end;
 end;
 
-procedure InitializeWizard;
+procedure SyncStartupTask;
 var
   Command: String;
 begin
-  // Keep Start with Windows as it was, unless the command line says otherwise.
+  // The tray menu can change startup independently of Setup's saved task list.
   if not TasksGiven then
     if RegQueryStringValue(HKCU, RunKey, RunName, Command) and (Trim(Command) <> '') then
-      WizardSelectTasks('autostart');
+      WizardSelectTasks('autostart')
+    else
+      WizardSelectTasks('!autostart');
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpSelectTasks) and not StartupTaskInitialized then begin
+    SyncStartupTask;
+    StartupTaskInitialized := True;
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  // With no wizard interaction, use the current choice after Setup has loaded its task history.
+  if WizardSilent then
+    SyncStartupTask;
   WasRunning := CheckForMutexes(InstanceMutex);
   if WasRunning then begin
     ExtractTemporaryFile('EnterTray.exe');

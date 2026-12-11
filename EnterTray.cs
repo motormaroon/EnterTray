@@ -17,9 +17,9 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Enter Tray")]
 [assembly: AssemblyProduct("Enter Tray")]
 [assembly: AssemblyDescription("A floating button that presses Enter in the window you are typing in")]
-[assembly: AssemblyVersion("1.5.0.0")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
-[assembly: AssemblyInformationalVersion("1.5.0")]
+[assembly: AssemblyVersion("1.5.1.0")]
+[assembly: AssemblyFileVersion("1.5.1.0")]
+[assembly: AssemblyInformationalVersion("1.5.1")]
 
 internal enum StartupMode { Off, Visible, Minimized, Hidden }
 

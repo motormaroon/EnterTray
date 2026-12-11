@@ -86,6 +86,14 @@ try {
     Install '/TASKS=' 'autostart-off.log'
     Check ($null -eq (Run-Value)) 'unticking Start with Windows removes the entry'
 
+    Set-ItemProperty $runKey -Name EnterTray -Value $expectedRun
+    Install 'inherit' 'upgrade-after-enabling-autostart-in-tray.log'
+    Check ((Run-Value) -eq $expectedRun) 'upgrade keeps startup enabled from the tray after Setup left it off'
+    Install '/TASKS=autostart' 'autostart-on.log'
+    Remove-ItemProperty $runKey -Name EnterTray
+    Install 'inherit' 'upgrade-after-disabling-autostart-in-tray.log'
+    Check ($null -eq (Run-Value)) 'upgrade keeps startup disabled from the tray after Setup had it on'
+
     Copy-Item (Join-Path $root 'EnterTray.exe') $portable
     $portableExe = Join-Path $portable 'EnterTray.exe'
     & $installedExe --exit; Wait-For { (Copies $installedExe).Count -eq 0 } | Out-Null
