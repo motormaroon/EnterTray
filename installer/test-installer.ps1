@@ -76,6 +76,13 @@ try {
     Check (Wait-For { $c = Copies $installedExe; $c.Count -eq 1 -and $c[0].Id -ne $before }) 'upgrade closes the running copy and starts the new one'
     Check ((Run-Value) -eq $expectedRun) 'upgrade keeps Start with Windows'
 
+    foreach ($startupArg in '--startup-visible', '--startup-minimized') {
+        $command = ('"' + $installedExe + '" ' + $startupArg)
+        Set-ItemProperty $runKey -Name EnterTray -Value $command
+        Install 'inherit' ("upgrade" + $startupArg + ".log")
+        Check ((Run-Value) -eq $command) "upgrade keeps the $startupArg display mode"
+    }
+
     Install '/TASKS=' 'autostart-off.log'
     Check ($null -eq (Run-Value)) 'unticking Start with Windows removes the entry'
 
@@ -88,6 +95,7 @@ try {
     Check (Wait-For { (Copies $portableExe).Count -eq 0 }) 'installer closes a running copy from another folder'
 
     Check (Wait-For { (Copies $installedExe).Count -eq 1 }) 'and starts the installed one in its place'
+    Set-ItemProperty $runKey -Name EnterTray -Value ('"' + $installedExe + '" --startup-minimized')
     Uninstall
     Check ((Copies $installedExe).Count -eq 0) 'uninstall closes the running copy'
     Check (!(Test-Path -LiteralPath $installedExe) -and !(Test-Path $uninstallKey)) 'uninstall removes the exe and its registration'

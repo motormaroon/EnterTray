@@ -1,8 +1,8 @@
 # Enter Tray
 
-A small floating button that presses **Enter**, **Shift+Enter**, **Ctrl+Enter**, **Ctrl+Plus** or **Ctrl+Minus** in the window you are typing in, without taking the focus away from it. Handy in chat boxes where Enter and Shift+Enter do different things, or when you would rather click than reach for the keyboard.
+Enter Tray is a mouse-operated companion for speech-to-text tools. After you dictate, click the floating button to send **Enter**, **Shift+Enter**, or **Ctrl+Enter** to the active text field without reaching for the keyboard. Choose the keystroke your app uses to submit text or insert a line break.
 
-![Enter Tray in dark mode with the collapse arrow, keystroke button, dropdown, and close button](docs/screenshot.png)
+![Dark dropdown with all three Enter shortcuts above a divider and Ctrl+Plus and Ctrl+Minus below it](docs/screenshot.png)
 
 ## Get it
 
@@ -16,19 +16,26 @@ The files are not code-signed yet, so Windows SmartScreen may warn the first tim
 ## Use it
 
 - **Click the middle** of the button to press the keystroke in the window in front.
-- **▾** opens a list of keystrokes while leaving focus in the window you are typing in. **Ctrl+Plus** and **Ctrl+Minus** use the numeric keypad `+` and `−` keys.
+- **▾** opens the keystroke list and keeps focus in the active window. **Plain Enter**, **Shift+Enter**, and **Ctrl+Enter** appear above the divider. **Ctrl+Plus** and **Ctrl+Minus** appear below it and use the numeric keypad keys, often used to zoom in and out.
 - **Drag** it by the `⠿` handle on the left. It remembers where you leave it.
 - **‹** beside the drag handle collapses the bar to one floating icon. Click the icon to expand it, or drag it to move it while collapsed.
 - **×** hides it. Click the tray icon, or start Enter Tray again, to bring it back.
-- **Right-click the tray icon** to choose the keystroke there too, pick a **Theme**, turn **Start with Windows** on or off, or exit.
+- **Right-click the tray icon** to choose a keystroke, pick a **Theme**, set how Enter Tray starts with Windows, or exit.
 
 ![Enter Tray collapsed to its blue floating icon](docs/screenshot-collapsed.png)
 
-![The tray menu with Keystroke expanded: Plain Enter, Shift+Enter (ticked) and Ctrl+Enter](docs/menu.png)
+![The tray menu with all five keystrokes grouped by the divider](docs/menu.png)
+
+In the tray menu, **Start with Windows** controls what you see when you sign in.
+
+- Choose **Off** to start Enter Tray yourself.
+- Choose **Show full bar** to open the floating bar with all its controls.
+- Choose **Show minimized icon** to start with a small floating icon. Click it to expand the bar.
+- Choose **Keep hidden in tray** to start with just the system tray icon. Click it to show the floating bar.
 
 **Theme** is **Dark** (the default: white on black) or **Light** (black on white), and applies to the button, its list and the tray menu. Both keep every label at 7:1 contrast or better. In Windows' high-contrast mode, Enter Tray uses your high-contrast colours instead.
 
-![Enter Tray in light mode with the collapse, dropdown, and close icons](docs/screenshot-light.png)
+![Light dropdown showing all five keystrokes, with Ctrl+Minus selected](docs/screenshot-light.png)
 
 Enter Tray cannot press keys in a window that runs as administrator (Windows does not allow it), and says so if you try.
 
@@ -41,7 +48,9 @@ Right-click the tray icon and choose **Check for updates** to look for a newer s
 | Command | What it does |
 | --- | --- |
 | `EnterTray.exe` | Starts Enter Tray, or shows the button of the copy already running. |
-| `EnterTray.exe --startup` | Starts with the button hidden. Start with Windows uses this. |
+| `EnterTray.exe --startup` | Starts with just the system tray icon. |
+| `EnterTray.exe --startup-visible` | Starts with the full bar visible. |
+| `EnterTray.exe --startup-minimized` | Starts with the floating icon visible. |
 | `EnterTray.exe --exit` | Closes the running copy and waits until it has gone. |
 
 To install or upgrade without a progress window, run the installer from PowerShell:

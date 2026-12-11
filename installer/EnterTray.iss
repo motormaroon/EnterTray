@@ -64,13 +64,35 @@ const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   RunName = 'EnterTray';
   InstanceMutex = 'Local\EnterTray.Instance';
+  StartHidden = '--startup';
+  StartVisible = '--startup-visible';
+  StartMinimized = '--startup-minimized';
 
 var
   WasRunning: Boolean;
 
-function StartupCommand: String;
+function StartupCommand(const Arguments: String): String;
 begin
-  Result := '"' + ExpandConstant('{app}\EnterTray.exe') + '" --startup';
+  Result := '"' + ExpandConstant('{app}\EnterTray.exe') + '" ' + Arguments;
+end;
+
+function ExistingStartupArguments: String;
+var
+  Command, Arguments: String;
+  ClosingQuote: Integer;
+begin
+  Result := StartHidden;
+  if RegQueryStringValue(HKCU, RunKey, RunName, Command) then begin
+    Command := Trim(Command);
+    if Copy(Command, 1, 1) = '"' then begin
+      ClosingQuote := Pos('"', Copy(Command, 2, Length(Command)));
+      if ClosingQuote > 0 then begin
+        Arguments := Trim(Copy(Command, ClosingQuote + 2, Length(Command)));
+        if (Arguments = StartVisible) or (Arguments = StartMinimized) then
+          Result := Arguments;
+      end;
+    end;
+  end;
 end;
 
 // Ask the running copy, wherever it was started from, to close, and wait for it.
@@ -124,13 +146,13 @@ var
 begin
   if CurStep = ssPostInstall then begin
     if WizardIsTaskSelected('autostart') then begin
-      if not RegWriteStringValue(HKCU, RunKey, RunName, StartupCommand) then
+      if not RegWriteStringValue(HKCU, RunKey, RunName, StartupCommand(ExistingStartupArguments)) then
         RaiseException('Could not save the Start with Windows setting.');
     end else
       RegDeleteValue(HKCU, RunKey, RunName);
     // A silent update puts back the copy it closed; otherwise the last page offers to start it.
     if WasRunning and WizardSilent then
-      Exec(ExpandConstant('{app}\EnterTray.exe'), '--startup', '', SW_SHOWNORMAL, ewNoWait, Code);
+      Exec(ExpandConstant('{app}\EnterTray.exe'), StartHidden, '', SW_SHOWNORMAL, ewNoWait, Code);
   end;
 end;
 
@@ -142,7 +164,12 @@ begin
     if not CloseRunningCopy(ExpandConstant('{app}\EnterTray.exe')) then
       MsgBox('Enter Tray is still running, so its file may stay behind. Exit it from its tray menu.', mbInformation, MB_OK);
     // Remove the startup entry only if it is this install's; a copy elsewhere keeps its own.
-    if RegQueryStringValue(HKCU, RunKey, RunName, Command) and (CompareText(Trim(Command), StartupCommand) = 0) then
-      RegDeleteValue(HKCU, RunKey, RunName);
+    if RegQueryStringValue(HKCU, RunKey, RunName, Command) then begin
+      Command := Trim(Command);
+      if (CompareText(Command, StartupCommand(StartHidden)) = 0)
+        or (CompareText(Command, StartupCommand(StartVisible)) = 0)
+        or (CompareText(Command, StartupCommand(StartMinimized)) = 0) then
+        RegDeleteValue(HKCU, RunKey, RunName);
+    end;
   end;
 end;

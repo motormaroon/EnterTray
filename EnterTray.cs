@@ -16,20 +16,29 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Enter Tray")]
 [assembly: AssemblyProduct("Enter Tray")]
 [assembly: AssemblyDescription("A floating button that presses Enter in the window you are typing in")]
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
-[assembly: AssemblyInformationalVersion("1.4.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyFileVersion("1.5.0.0")]
+[assembly: AssemblyInformationalVersion("1.5.0")]
+
+internal enum StartupMode { Off, Visible, Minimized, Hidden }
 
 internal static class EnterTray
 {
-    // Command line:
-    //   (none)     start, or show the button of the copy already running
-    //   --startup  start with the button hidden (used by Start with Windows)
-    //   --exit     close the running copy and wait until it has gone (used by the installer)
+    // Ordered by StartupMode. Keep --startup for existing hidden launches and installers.
+    internal static readonly string[] StartupArguments = { "", "--startup-visible", "--startup-minimized", "--startup" };
+
     [STAThread]
     private static int Main(string[] args)
     {
-        bool startup = Array.IndexOf(args, "--startup") >= 0;
+        StartupMode startup = StartupMode.Off;
+        for (int i = 1; i < StartupArguments.Length; i++)
+        {
+            if (Array.IndexOf(args, StartupArguments[i]) >= 0)
+            {
+                startup = (StartupMode)i;
+                break;
+            }
+        }
         bool exit = Array.IndexOf(args, "--exit") >= 0;
         bool firstInstance;
         using (var instance = new Mutex(true, @"Local\EnterTray.Instance", out firstInstance))
@@ -43,7 +52,7 @@ internal static class EnterTray
                     quit.Set();
                     return WaitForExit(instance) ? 0 : 1;
                 }
-                if (!startup)
+                if (startup == StartupMode.Off)
                     show.Set();
                 return 0;
             }
@@ -83,6 +92,7 @@ internal sealed class TrayApp : ApplicationContext
     private const string SettingsPath = @"Software\EnterTray";
     private const string RunPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunName = "EnterTray";
+    private const int FirstZoomMode = 3;
 
     // The index is saved in the registry and shared with ScreenEnter.
     private readonly ToolStripMenuItem[] modes = {
@@ -104,10 +114,16 @@ internal sealed class TrayApp : ApplicationContext
     };
     private readonly ToolStripMenuItem visibility = new ToolStripMenuItem();
     private readonly ToolStripMenuItem autoStart = new ToolStripMenuItem("Start with Windows");
+    private readonly ToolStripMenuItem[] startupItems = {
+        new ToolStripMenuItem("Off"),
+        new ToolStripMenuItem("Show full bar"),
+        new ToolStripMenuItem("Show minimized icon"),
+        new ToolStripMenuItem("Keep hidden in tray")
+    };
     private readonly ToolStripMenuItem checkForUpdates = new ToolStripMenuItem("Check for updates");
     private readonly ContextMenuStrip menu = new ContextMenuStrip();
     private readonly ButtonWindow button;
-    private readonly ModeList list = new ModeList();
+    private readonly ModeList list = new ModeList(FirstZoomMode);
     private readonly NotifyIcon tray;
     private readonly Icon icon;
     private readonly IntPtr iconHandle;
@@ -117,7 +133,7 @@ internal sealed class TrayApp : ApplicationContext
     private int mode;
     private int theme;
 
-    internal TrayApp(bool startup, EventWaitHandle show, EventWaitHandle quit)
+    internal TrayApp(StartupMode startup, EventWaitHandle show, EventWaitHandle quit)
     {
         mode = ReadSetting("Mode") ?? 0;
         if (mode < 0 || mode >= modes.Length)
@@ -154,6 +170,8 @@ internal sealed class TrayApp : ApplicationContext
         var modeMenu = new ToolStripMenuItem("Keystroke");
         for (int i = 0; i < modes.Length; i++)
         {
+            if (i == FirstZoomMode)
+                modeMenu.DropDownItems.Add(new ToolStripSeparator());
             int selected = i;
             modes[i].Click += (sender, e) => SetMode(selected);
             modeMenu.DropDownItems.Add(modes[i]);
@@ -167,6 +185,12 @@ internal sealed class TrayApp : ApplicationContext
             themeMenu.DropDownItems.Add(themeItems[i]);
         }
         menu.Items.Add(themeMenu);
+        for (int i = 0; i < startupItems.Length; i++)
+        {
+            StartupMode selected = (StartupMode)i;
+            startupItems[i].Click += (sender, e) => SetStartupMode(selected);
+            autoStart.DropDownItems.Add(startupItems[i]);
+        }
         menu.Items.Add(autoStart);
         menu.Items.Add(new ToolStripSeparator());
         checkForUpdates.Click += async (sender, e) => await CheckForUpdates();
@@ -175,9 +199,10 @@ internal sealed class TrayApp : ApplicationContext
         menu.Opening += (sender, e) =>
         {
             visibility.Text = button.IsShown ? "Hide button" : "Show button";
-            autoStart.Checked = ReadStartupCommand() == StartupCommand;
+            StartupMode selected = GetStartupMode(ReadStartupCommand());
+            for (int i = 0; i < startupItems.Length; i++)
+                startupItems[i].Checked = i == (int)selected;
         };
-        autoStart.Click += (sender, e) => ToggleStartup();
 
         icon = DrawIcon(out iconHandle);
         tray = new NotifyIcon { Icon = icon, ContextMenuStrip = menu, Visible = true };
@@ -201,13 +226,23 @@ internal sealed class TrayApp : ApplicationContext
         RepairStartupPath();
         RefreshMode();
         ApplyTheme();
-        if (!startup)
+        if (startup == StartupMode.Minimized)
+            button.SetCollapsed(true);
+        if (startup != StartupMode.Hidden)
             button.ShowAtSavedPosition();
     }
 
-    private string StartupCommand
+    private static string StartupCommand(StartupMode startup)
     {
-        get { return "\"" + Application.ExecutablePath + "\" --startup"; }
+        return "\"" + Application.ExecutablePath + "\" " + EnterTray.StartupArguments[(int)startup];
+    }
+
+    private static StartupMode GetStartupMode(string command)
+    {
+        for (int i = 1; i < EnterTray.StartupArguments.Length; i++)
+            if (string.Equals(command, StartupCommand((StartupMode)i), StringComparison.OrdinalIgnoreCase))
+                return (StartupMode)i;
+        return StartupMode.Off;
     }
 
     private void OnUiThread(MethodInvoker action)
@@ -222,11 +257,15 @@ internal sealed class TrayApp : ApplicationContext
         }
     }
 
-    private void ToggleStartup()
+    private void SetStartupMode(StartupMode startup)
     {
-        bool saved = autoStart.Checked
-            ? TryWrite(RunPath, key => key.DeleteValue(RunName, false))
-            : TryWrite(RunPath, key => key.SetValue(RunName, StartupCommand));
+        bool saved = TryWrite(RunPath, key =>
+        {
+            if (startup != StartupMode.Off)
+                key.SetValue(RunName, StartupCommand(startup));
+            else if (GetStartupMode(key.GetValue(RunName) as string) != StartupMode.Off)
+                key.DeleteValue(RunName, false);
+        });
         if (!saved)
             Warn("Windows did not save the startup setting.");
     }
@@ -237,11 +276,15 @@ internal sealed class TrayApp : ApplicationContext
     private void RepairStartupPath()
     {
         string command = ReadStartupCommand();
-        if (command == null || command == StartupCommand || !command.StartsWith("\"", StringComparison.Ordinal))
+        if (command == null || GetStartupMode(command) != StartupMode.Off || !command.StartsWith("\"", StringComparison.Ordinal))
             return;
         int end = command.IndexOf('"', 1);
         if (end > 1 && !File.Exists(command.Substring(1, end - 1)))
-            TryWrite(RunPath, key => key.SetValue(RunName, StartupCommand));
+        {
+            int startupIndex = Array.IndexOf(EnterTray.StartupArguments, command.Substring(end + 1).Trim());
+            if (startupIndex > 0)
+                TryWrite(RunPath, key => key.SetValue(RunName, StartupCommand((StartupMode)startupIndex)));
+        }
     }
 
     private void Send(IntPtr target)
@@ -734,6 +777,7 @@ internal sealed class ModeList : NoActivateWindow
 {
     private const char Check = (char)0x2713;
     private readonly System.Windows.Forms.Timer outsideClick = new System.Windows.Forms.Timer { Interval = 50 };
+    private readonly int dividerBefore;
     private string[] items = new string[0];
     private int selected;
     private int hot = -1;
@@ -741,8 +785,9 @@ internal sealed class ModeList : NoActivateWindow
 
     internal event Action<int> ItemChosen;
 
-    internal ModeList()
+    internal ModeList(int dividerBefore)
     {
+        this.dividerBefore = dividerBefore;
         Text = "Enter Tray keystroke";
         AccessibleName = Text;
         outsideClick.Tick += CloseOnOutsideClick;
@@ -758,7 +803,7 @@ internal sealed class ModeList : NoActivateWindow
         Font = font;
         Rectangle area = Screen.FromRectangle(opener).WorkingArea;
         Location = new Point(opener.Right - width, opener.Bottom); // on the right monitor before scaling
-        Size = new Size(width, RowHeight * items.Length + 2);
+        Size = new Size(width, RowHeight * items.Length + DividerHeight + 2);
         int top = opener.Bottom + Height <= area.Bottom ? opener.Bottom : opener.Top - Height;
         int left = Math.Max(area.Left, Math.Min(opener.Right - Width, area.Right - Width));
         Location = new Point(left, top);
@@ -777,10 +822,20 @@ internal sealed class ModeList : NoActivateWindow
     }
 
     private int RowHeight { get { return Scaled(28); } }
+    private int DividerHeight { get { return Scaled(7); } }
 
     private Rectangle Row(int index)
     {
-        return new Rectangle(1, 1 + index * RowHeight, Width - 2, RowHeight);
+        int offset = index >= dividerBefore ? DividerHeight : 0;
+        return new Rectangle(1, 1 + index * RowHeight + offset, Width - 2, RowHeight);
+    }
+
+    private int RowAt(Point point)
+    {
+        for (int i = 0; i < items.Length; i++)
+            if (Row(i).Contains(point))
+                return i;
+        return -1;
     }
 
     private void CloseOnOutsideClick(object sender, EventArgs e)
@@ -809,20 +864,23 @@ internal sealed class ModeList : NoActivateWindow
             TextRenderer.DrawText(e.Graphics, items[i], Font,
                 new Rectangle(row.Left + checkWidth, row.Top, row.Width - checkWidth, row.Height), color, flags);
         }
+        int dividerY = Row(dividerBefore).Top - DividerHeight / 2 - 1;
+        int inset = Scaled(8);
+        using (var pen = new Pen(Colors.Line))
+            e.Graphics.DrawLine(pen, inset, dividerY, Width - inset - 1, dividerY);
         ControlPaint.DrawBorder(e.Graphics, ClientRectangle, Colors.Line, ButtonBorderStyle.Solid);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        int index = (e.Y - 1) / Math.Max(1, RowHeight);
-        int next = index >= 0 && index < items.Length ? index : -1;
+        int next = RowAt(e.Location);
         if (next != hot)
         {
             hot = next;
             Invalidate();
         }
-        Cursor = Cursors.Hand;
+        Cursor = next >= 0 ? Cursors.Hand : Cursors.Default;
     }
 
     protected override void OnMouseLeave(EventArgs e)
@@ -837,16 +895,12 @@ internal sealed class ModeList : NoActivateWindow
         base.OnMouseUp(e);
         if (e.Button != MouseButtons.Left)
             return;
-        for (int i = 0; i < items.Length; i++)
-        {
-            if (Row(i).Contains(e.Location))
-            {
-                HideList();
-                if (ItemChosen != null)
-                    ItemChosen(i);
-                return;
-            }
-        }
+        int index = RowAt(e.Location);
+        if (index < 0)
+            return;
+        HideList();
+        if (ItemChosen != null)
+            ItemChosen(index);
     }
 
     protected override void Dispose(bool disposing)
@@ -899,7 +953,7 @@ internal sealed class ButtonWindow : NoActivateWindow
         Invalidate();
     }
 
-    private void SetCollapsed(bool value)
+    internal void SetCollapsed(bool value)
     {
         collapsed = value;
         AccessibleDescription = collapsed ? "Click to expand Enter Tray. Drag to move it." : label;
