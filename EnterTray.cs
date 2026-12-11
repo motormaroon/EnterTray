@@ -661,7 +661,7 @@ internal sealed class TrayApp : ApplicationContext
     }
 }
 
-// A rounded blue square with a white return arrow. The tray icon is drawn at run time at
+// A blue square with a sharp white return arrow. The tray icon is drawn at run time at
 // the exact size Windows wants; make-icon.ps1 draws the same art into EnterTray.ico.
 internal static class IconArt
 {
@@ -672,31 +672,18 @@ internal static class IconArt
 
     internal static Bitmap DrawWithColors(int size, Color background, Color foreground)
     {
-        float s = size;
         var bitmap = new Bitmap(size, size);
         using (Graphics graphics = Graphics.FromImage(bitmap))
-        using (var fill = new SolidBrush(background))
-        using (var pen = new Pen(foreground, Math.Max(1.5f, s / 8)))
-        using (var box = new GraphicsPath())
+        using (var arrow = new SolidBrush(foreground))
         {
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            pen.StartCap = LineCap.Round;
-            pen.EndCap = LineCap.Round;
-            pen.LineJoin = LineJoin.Round;
-
-            float r = s / 2.5f;
-            float edge = s - 1;
-            box.AddArc(0, 0, r, r, 180, 90);
-            box.AddArc(edge - r, 0, r, r, 270, 90);
-            box.AddArc(edge - r, edge - r, r, r, 0, 90);
-            box.AddArc(0, edge - r, r, r, 90, 90);
-            box.CloseFigure();
-            graphics.FillPath(fill, box);
-
-            graphics.DrawLines(pen, new[] {
-                new PointF(.72f * s, .24f * s), new PointF(.72f * s, .6f * s), new PointF(.28f * s, .6f * s) });
-            graphics.DrawLines(pen, new[] {
-                new PointF(.44f * s, .44f * s), new PointF(.28f * s, .6f * s), new PointF(.44f * s, .76f * s) });
+            graphics.Clear(background);
+            graphics.SmoothingMode = SmoothingMode.None;
+            graphics.ScaleTransform(size / 24f, size / 24f);
+            graphics.FillPolygon(arrow, new[] {
+                new Point(17, 4), new Point(20, 4), new Point(20, 16),
+                new Point(10, 16), new Point(10, 20), new Point(4, 14),
+                new Point(10, 8), new Point(10, 12), new Point(17, 12)
+            });
         }
         return bitmap;
     }

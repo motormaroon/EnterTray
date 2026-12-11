@@ -1,5 +1,7 @@
 # Enter Tray
 
+![Enter Tray icon with a sharp white return arrow on a solid blue square](docs/icon.png)
+
 Enter Tray is a mouse-operated companion for speech-to-text tools. After you dictate, click the floating button to send **Enter**, **Shift+Enter**, or **Ctrl+Enter** to the active text field without reaching for the keyboard. Choose the keystroke your app uses to submit text or insert a line break.
 
 ![Dark dropdown with all three Enter shortcuts above a divider and Ctrl+Plus and Ctrl+Minus below it](docs/screenshot.png)
@@ -22,7 +24,7 @@ The files are not code-signed yet, so Windows SmartScreen may warn the first tim
 - **×** hides it. Click the tray icon, or start Enter Tray again, to bring it back.
 - **Right-click the tray icon** to choose a keystroke, pick a **Theme**, set how Enter Tray starts with Windows, or exit.
 
-![Enter Tray collapsed to its blue floating icon](docs/screenshot-collapsed.png)
+![The collapsed floating button showing the square blue Enter Tray icon and sharp white return arrow](docs/screenshot-collapsed.png)
 
 ![The tray menu with all five keystrokes grouped by the divider](docs/menu.png)
 
