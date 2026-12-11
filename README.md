@@ -23,10 +23,13 @@ The files are not code-signed yet, so Windows SmartScreen may warn the first tim
 - Use the arrow beside the drag handle to collapse the bar toward the nearest side of the screen. Click the floating icon to expand the bar from the same end, or drag the icon to move it.
 - **×** hides it. Click the tray icon, or start Mouse Return again, to bring it back.
 - **Right-click the tray icon** to choose a keystroke, pick a **Theme**, set how Mouse Return starts with Windows, or exit.
+- **Point at the tray icon** to see which keystroke the button sends.
 
 ![The collapsed floating button showing the square blue Mouse Return icon and sharp white return arrow](docs/screenshot-collapsed.png)
 
 ![The tray menu with all five keystrokes grouped by the divider](docs/menu.png)
+
+![The tray icon's tooltip reading Mouse Return — Shift+Enter beside the blue tray icon](docs/tooltip.png)
 
 In the tray menu, **Start with Windows** controls what you see when you sign in.
 
