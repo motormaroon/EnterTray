@@ -1,6 +1,6 @@
 # Enter Tray
 
-A small floating button that presses **Enter**, **Shift+Enter** or **Ctrl+Enter** in the window you are typing in, without taking the focus away from it. Handy in chat boxes where Enter and Shift+Enter do different things, or when you would rather click than reach for the keyboard.
+A small floating button that presses **Enter**, **Shift+Enter**, **Ctrl+Enter**, **Ctrl+Plus** or **Ctrl+Minus** in the window you are typing in, without taking the focus away from it. Handy in chat boxes where Enter and Shift+Enter do different things, or when you would rather click than reach for the keyboard.
 
 ![The Enter Tray button in its dark theme over a chat window, its list open to choose Plain Enter, Shift+Enter (ticked) or Ctrl+Enter](docs/screenshot.png)
 
@@ -16,7 +16,7 @@ The files are not code-signed yet, so Windows SmartScreen may warn the first tim
 ## Use it
 
 - **Click the middle** of the button to press the keystroke in the window in front.
-- **▾** opens a list to switch between **Plain Enter**, **Shift+Enter** and **Ctrl+Enter**. Like the button, it leaves the focus in the window you are typing in.
+- **▾** opens a list of keystrokes while leaving focus in the window you are typing in. **Ctrl+Plus** and **Ctrl+Minus** use the numeric keypad `+` and `−` keys.
 - **Drag** it by the `⠿` handle on the left. It remembers where you leave it.
 - **×** hides it. Click the tray icon, or start Enter Tray again, to bring it back.
 - **Right-click the tray icon** to choose the keystroke there too, pick a **Theme**, turn **Start with Windows** on or off, or exit.
@@ -29,6 +29,10 @@ The files are not code-signed yet, so Windows SmartScreen may warn the first tim
 
 Enter Tray cannot press keys in a window that runs as administrator (Windows does not allow it), and says so if you try.
 
+## Updates
+
+Right-click the tray icon and choose **Check for updates** to look for a newer stable GitHub release. If you installed Enter Tray, you can confirm the upgrade from the tray. Enter Tray verifies the download against the GitHub release checksum, then Setup closes and restarts it. Portable copies can open the release page to download a new ZIP. The app checks only when you ask.
+
 ## Command line
 
 | Command | What it does |
@@ -37,9 +41,19 @@ Enter Tray cannot press keys in a window that runs as administrator (Windows doe
 | `EnterTray.exe --startup` | Starts with the button hidden. Start with Windows uses this. |
 | `EnterTray.exe --exit` | Closes the running copy and waits until it has gone. |
 
+To install or upgrade without a progress window, run the installer from PowerShell:
+
+`.\EnterTray-Setup-1.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`
+
+To uninstall from the default location without a progress window:
+
+`& "$env:LOCALAPPDATA\Programs\EnterTray\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`
+
 ## Settings
 
 Settings (keystroke, theme, button position) are kept in the registry under `HKCU\Software\EnterTray`, and Start with Windows under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (value `EnterTray`). Uninstalling removes the startup entry if it belongs to that install, and leaves your settings for a later install or a copy from the zip. To remove them too, delete `HKCU\Software\EnterTray`.
+
+Enter Tray reads the keystroke, theme and button position saved by ScreenEnter. If you switch using the installer, it preselects Start with Windows when ScreenEnter had it enabled and points the startup entry at Enter Tray when that option is selected.
 
 ## Build it
 

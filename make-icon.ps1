@@ -2,8 +2,8 @@
 # Run it again only if the icon's look changes; build.ps1 uses the saved EnterTray.ico.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-Add-Type -TypeDefinition (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'EnterTray.cs')) `
-    -ReferencedAssemblies System.Drawing, System.Windows.Forms -WarningAction SilentlyContinue
+$sources = (Join-Path $PSScriptRoot 'EnterTray.cs'), (Join-Path $PSScriptRoot 'UpdateRelease.cs')
+Add-Type -Path $sources -ReferencedAssemblies System.Drawing, System.Windows.Forms, System.Net.Http, System.Web.Extensions
 $artType = [AppDomain]::CurrentDomain.GetAssemblies() | ForEach-Object { $_.GetType('IconArt') } | Where-Object { $_ } | Select-Object -First 1
 $draw = $artType.GetMethod('Draw', [Reflection.BindingFlags]'NonPublic, Static')
 

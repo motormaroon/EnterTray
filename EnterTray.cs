@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
@@ -7,6 +8,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -14,9 +16,9 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Enter Tray")]
 [assembly: AssemblyProduct("Enter Tray")]
 [assembly: AssemblyDescription("A floating button that presses Enter in the window you are typing in")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
-[assembly: AssemblyInformationalVersion("1.2.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyInformationalVersion("1.3.0")]
 
 internal static class EnterTray
 {
@@ -82,13 +84,18 @@ internal sealed class TrayApp : ApplicationContext
     private const string RunPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunName = "EnterTray";
 
+    // The index is saved in the registry and shared with ScreenEnter.
     private readonly ToolStripMenuItem[] modes = {
         new ToolStripMenuItem("Plain Enter"),
         new ToolStripMenuItem("Shift+Enter"),
-        new ToolStripMenuItem("Ctrl+Enter")
+        new ToolStripMenuItem("Ctrl+Enter"),
+        new ToolStripMenuItem("Ctrl+Plus"),
+        new ToolStripMenuItem("Ctrl+Minus")
     };
-    private readonly int[] modifiers = { 0, 0x10, 0x11 };
-    private readonly string[] labels = { "Enter", "Shift+Enter", "Ctrl+Enter" };
+    private readonly Keys[] shortcuts = {
+        Keys.Enter, Keys.Shift | Keys.Enter, Keys.Control | Keys.Enter,
+        Keys.Control | Keys.Add, Keys.Control | Keys.Subtract
+    };
     // Saved as "Theme": 0 Dark (the default, also when unset), 1 Light.
     private readonly Theme[] themes = { Theme.Dark, Theme.Light };
     private readonly ToolStripMenuItem[] themeItems = {
@@ -97,6 +104,7 @@ internal sealed class TrayApp : ApplicationContext
     };
     private readonly ToolStripMenuItem visibility = new ToolStripMenuItem();
     private readonly ToolStripMenuItem autoStart = new ToolStripMenuItem("Start with Windows");
+    private readonly ToolStripMenuItem checkForUpdates = new ToolStripMenuItem("Check for updates");
     private readonly ContextMenuStrip menu = new ContextMenuStrip();
     private readonly ButtonWindow button;
     private readonly ModeList list = new ModeList();
@@ -114,7 +122,7 @@ internal sealed class TrayApp : ApplicationContext
         mode = ReadSetting("Mode") ?? 0;
         if (mode < 0 || mode >= modes.Length)
             mode = 0;
-        theme = ReadSetting("Theme") ?? 0;
+        theme = ReadSetting("Theme", ParseTheme) ?? 0;
         if (theme < 0 || theme >= themes.Length)
             theme = 0;
 
@@ -160,6 +168,8 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(themeMenu);
         menu.Items.Add(autoStart);
         menu.Items.Add(new ToolStripSeparator());
+        checkForUpdates.Click += async (sender, e) => await CheckForUpdates();
+        menu.Items.Add(checkForUpdates);
         menu.Items.Add("Exit", null, (sender, e) => ExitThread());
         menu.Opening += (sender, e) =>
         {
@@ -244,7 +254,7 @@ internal sealed class TrayApp : ApplicationContext
             Warn("Enter Tray cannot press keys in a window that runs as administrator.");
             return;
         }
-        if (!Native.SendEnter(modifiers[mode]))
+        if (!Native.SendShortcut(shortcuts[mode]))
             Warn("Windows could not send the keystroke.");
     }
 
@@ -313,13 +323,76 @@ internal sealed class TrayApp : ApplicationContext
     {
         for (int i = 0; i < modes.Length; i++)
             modes[i].Checked = i == mode;
-        button.SetLabel(labels[mode]);
-        tray.Text = Title + " \u2014 " + labels[mode];
+        string label = mode == 0 ? "Enter" : modes[mode].Text;
+        button.SetLabel(label);
+        tray.Text = Title + " \u2014 " + label;
     }
 
     private void Warn(string message)
     {
         tray.ShowBalloonTip(3000, Title, message, ToolTipIcon.Warning);
+    }
+
+    private async Task CheckForUpdates()
+    {
+        checkForUpdates.Enabled = false;
+        checkForUpdates.Text = "Checking for updates\u2026";
+        try
+        {
+            UpdateRelease release = await UpdateRelease.GetLatest();
+            if (button.IsDisposed)
+                return;
+
+            Version current = typeof(EnterTray).Assembly.GetName().Version;
+            if (!release.IsNewerThan(current))
+            {
+                MessageBox.Show("No update is available.\n\nThis copy: " + current.ToString(3)
+                    + "\nLatest GitHub release: " + release.Version, Title,
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            string installedDirectory = UpdateRelease.GetInstalledDirectory(Application.ExecutablePath);
+            bool canInstall = installedDirectory != null && release.CanInstall;
+            string action = canInstall ? "Install it now?" : "Open the release page to download it?";
+            DialogResult choice = MessageBox.Show("Enter Tray " + release.Version + " is available.\n\n" + action,
+                Title, MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2);
+            if (choice != DialogResult.Yes || button.IsDisposed)
+                return;
+
+            if (!canInstall)
+            {
+                using (Process browser = Process.Start(release.PageUrl)) { }
+                return;
+            }
+
+            checkForUpdates.Text = "Downloading update\u2026";
+            string installer = await release.DownloadInstaller();
+            if (button.IsDisposed)
+                return;
+
+            checkForUpdates.Text = "Installing update\u2026";
+            using (Process setup = UpdateRelease.StartInstaller(installer, installedDirectory))
+            {
+                await Task.Run(() => setup.WaitForExit());
+                if (!button.IsDisposed && setup.ExitCode != 0)
+                    throw new InvalidOperationException("Setup exited with code " + setup.ExitCode + ".");
+            }
+        }
+        catch (Exception error)
+        {
+            if (!button.IsDisposed)
+                MessageBox.Show("Enter Tray could not complete the update.\n\n" + error.Message, Title,
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            if (!button.IsDisposed)
+            {
+                checkForUpdates.Text = "Check for updates";
+                checkForUpdates.Enabled = true;
+            }
+        }
     }
 
     private static Point RestoredPosition()
@@ -342,14 +415,26 @@ internal sealed class TrayApp : ApplicationContext
         });
     }
 
-    private static int? ReadSetting(string name)
+    private static int ParseTheme(object value)
+    {
+        // ScreenEnter saved the theme as a name in this same registry key.
+        if (Equals(value, "Light"))
+            return 1;
+        if (Equals(value, "Dark"))
+            return 0;
+        return Convert.ToInt32(value, CultureInfo.InvariantCulture);
+    }
+
+    private static int? ReadSetting(string name, Func<object, int> parse = null)
     {
         try
         {
             using (RegistryKey key = Registry.CurrentUser.OpenSubKey(SettingsPath))
             {
                 object value = key == null ? null : key.GetValue(name);
-                return value == null ? (int?)null : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+                if (value == null)
+                    return null;
+                return parse == null ? Convert.ToInt32(value, CultureInfo.InvariantCulture) : parse(value);
             }
         }
         catch (Exception error)
@@ -1105,12 +1190,14 @@ internal static class Native
         };
     }
 
-    internal static bool SendEnter(int modifier)
+    internal static bool SendShortcut(Keys shortcut)
     {
-        const ushort enter = 0x0D;
-        Input[] keys = modifier == 0
-            ? new[] { Key(enter, false), Key(enter, true) }
-            : new[] { Key((ushort)modifier, false), Key(enter, false), Key(enter, true), Key((ushort)modifier, true) };
+        ushort key = (ushort)(shortcut & Keys.KeyCode);
+        Keys modifier = (shortcut & Keys.Control) != 0 ? Keys.ControlKey
+            : (shortcut & Keys.Shift) != 0 ? Keys.ShiftKey : Keys.None;
+        Input[] keys = modifier == Keys.None
+            ? new[] { Key(key, false), Key(key, true) }
+            : new[] { Key((ushort)modifier, false), Key(key, false), Key(key, true), Key((ushort)modifier, true) };
         return SendInput((uint)keys.Length, keys, Marshal.SizeOf(typeof(Input))) == keys.Length;
     }
 }
