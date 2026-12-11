@@ -1,5 +1,8 @@
-EnterTray.exe
+MouseReturn.exe
 dist/
 .installer-validation/
+MouseReturn.settings.json
+MouseReturn.settings.json.*.tmp
+# Build output and portable settings from before the rename to Mouse Return.
+EnterTray.exe
 EnterTray.settings.json
-EnterTray.settings.json.*.tmp

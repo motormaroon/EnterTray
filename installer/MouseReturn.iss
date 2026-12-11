@@ -1,21 +1,24 @@
-; Enter Tray installer: per-user, no administrator prompt. Build it with release.ps1.
-; The version comes from the built EnterTray.exe, which takes it from EnterTray.cs.
-#define AppVersion GetStringFileInfo(AddBackslash(SourcePath) + "..\EnterTray.exe", "ProductVersion")
+; Mouse Return installer: per-user, no administrator prompt. Build it with release.ps1.
+; The version comes from the built MouseReturn.exe, which takes it from MouseReturn.cs.
+; Mouse Return was called Enter Tray: the id, registry names and mutex keep that name so it upgrades in place.
+#define AppVersion GetStringFileInfo(AddBackslash(SourcePath) + "..\MouseReturn.exe", "ProductVersion")
 #if AppVersion == ""
-  #error Build EnterTray.exe first (build.ps1).
+  #error Build MouseReturn.exe first (build.ps1).
 #endif
 
 ; /DInstallerTest builds a copy with its own name and id, so installer tests never touch a real install.
 #ifdef InstallerTest
   #define ProductId "EnterTray-Installer-Test"
-  #define ProductName "Enter Tray Installer Test"
-  #define OutputName "EnterTray-Setup-Test"
-  #define InstallFolder "EnterTray-Installer-Test"
+  #define ProductName "Mouse Return Installer Test"
+  #define LegacyProductName "Enter Tray Installer Test"
+  #define OutputName "MouseReturn-Setup-Test"
+  #define InstallFolder "MouseReturn-Installer-Test"
 #else
   #define ProductId "EnterTray-3F6C2B1E-8A4D-4E57-9C0B-6D2E1A7F5B93"
-  #define ProductName "Enter Tray"
-  #define OutputName "EnterTray-Setup-" + AppVersion
-  #define InstallFolder "EnterTray"
+  #define ProductName "Mouse Return"
+  #define LegacyProductName "Enter Tray"
+  #define OutputName "MouseReturn-Setup-" + AppVersion
+  #define InstallFolder "MouseReturn"
 #endif
 
 [Setup]
@@ -28,40 +31,47 @@ DefaultDirName={localappdata}\Programs\{#InstallFolder}
 DefaultGroupName={#ProductName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-; SetProcessDpiAwarenessContext, which Enter Tray calls at start, arrived in Windows 10 1703.
+; SetProcessDpiAwarenessContext, which Mouse Return calls at start, arrived in Windows 10 1703.
 MinVersion=10.0.15063
 WizardStyle=modern
-SetupIconFile=..\EnterTray.ico
-UninstallDisplayIcon={app}\EnterTray.exe
+SetupIconFile=..\MouseReturn.ico
+UninstallDisplayIcon={app}\MouseReturn.exe
 UninstallDisplayName={#ProductName}
 OutputDir=..\dist
 OutputBaseFilename={#OutputName}
 Compression=lzma2
 SolidCompression=yes
-; The installer closes Enter Tray itself with "EnterTray.exe --exit" (see [Code]).
+; The installer closes Mouse Return itself with "MouseReturn.exe --exit" (see [Code]).
 CloseApplications=no
 RestartApplications=no
 SetupLogging=yes
 
 [Tasks]
-Name: "autostart"; Description: "Start Enter Tray when I sign in to Windows"; Flags: unchecked
+Name: "autostart"; Description: "Start Mouse Return when I sign in to Windows"; Flags: unchecked
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
+; An upgrade from Enter Tray leaves its exe and shortcuts pointing at nothing: remove them.
+[InstallDelete]
+Type: files; Name: "{app}\EnterTray.exe"
+Type: files; Name: "{autoprograms}\{#LegacyProductName}.lnk"
+Type: files; Name: "{autodesktop}\{#LegacyProductName}.lnk"
+
 [Files]
-Source: "..\EnterTray.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\MouseReturn.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#ProductName}"; Filename: "{app}\EnterTray.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\{#ProductName}"; Filename: "{app}\EnterTray.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\{#ProductName}"; Filename: "{app}\MouseReturn.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\{#ProductName}"; Filename: "{app}\MouseReturn.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\EnterTray.exe"; Description: "Start Enter Tray now"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\MouseReturn.exe"; Description: "Start Mouse Return now"; Flags: nowait postinstall skipifsilent
 
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  // Enter Tray's names, shared with the app (see MouseReturn.cs).
   RunName = 'EnterTray';
   InstanceMutex = 'Local\EnterTray.Instance';
   StartHidden = '--startup';
@@ -74,7 +84,7 @@ var
 
 function StartupCommand(const Arguments: String): String;
 begin
-  Result := '"' + ExpandConstant('{app}\EnterTray.exe') + '" ' + Arguments;
+  Result := '"' + ExpandConstant('{app}\MouseReturn.exe') + '" ' + Arguments;
 end;
 
 function ExistingStartupArguments: String;
@@ -148,9 +158,9 @@ begin
     SyncStartupTask;
   WasRunning := CheckForMutexes(InstanceMutex);
   if WasRunning then begin
-    ExtractTemporaryFile('EnterTray.exe');
-    if not CloseRunningCopy(ExpandConstant('{tmp}\EnterTray.exe')) then
-      Result := 'Enter Tray is still running. Exit it from its tray menu, then try again.';
+    ExtractTemporaryFile('MouseReturn.exe');
+    if not CloseRunningCopy(ExpandConstant('{tmp}\MouseReturn.exe')) then
+      Result := 'Mouse Return is still running. Exit it from its tray menu, then try again.';
   end;
 end;
 
@@ -166,7 +176,7 @@ begin
       RegDeleteValue(HKCU, RunKey, RunName);
     // A silent update puts back the copy it closed; otherwise the last page offers to start it.
     if WasRunning and WizardSilent then
-      Exec(ExpandConstant('{app}\EnterTray.exe'), StartHidden, '', SW_SHOWNORMAL, ewNoWait, Code);
+      Exec(ExpandConstant('{app}\MouseReturn.exe'), StartHidden, '', SW_SHOWNORMAL, ewNoWait, Code);
   end;
 end;
 
@@ -175,8 +185,8 @@ var
   Command: String;
 begin
   if CurUninstallStep = usUninstall then begin
-    if not CloseRunningCopy(ExpandConstant('{app}\EnterTray.exe')) then
-      MsgBox('Enter Tray is still running, so its file may stay behind. Exit it from its tray menu.', mbInformation, MB_OK);
+    if not CloseRunningCopy(ExpandConstant('{app}\MouseReturn.exe')) then
+      MsgBox('Mouse Return is still running, so its file may stay behind. Exit it from its tray menu.', mbInformation, MB_OK);
     // Remove the startup entry only if it is this install's; a copy elsewhere keeps its own.
     if RegQueryStringValue(HKCU, RunKey, RunName, Command) then begin
       Command := Trim(Command);

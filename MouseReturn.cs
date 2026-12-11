@@ -14,8 +14,8 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 // The one place the version is set: the installer and release script read it from the built exe.
-[assembly: AssemblyTitle("Enter Tray")]
-[assembly: AssemblyProduct("Enter Tray")]
+[assembly: AssemblyTitle("Mouse Return")]
+[assembly: AssemblyProduct("Mouse Return")]
 [assembly: AssemblyDescription("A floating button that presses Enter in the window you are typing in")]
 [assembly: AssemblyVersion("1.5.1.0")]
 [assembly: AssemblyFileVersion("1.5.1.0")]
@@ -25,14 +25,16 @@ internal enum StartupMode { Off, Visible, Minimized, Hidden }
 
 internal sealed class PortableSettings
 {
-    internal const string FileName = "EnterTray.settings.json";
+    internal const string FileName = "MouseReturn.settings.json";
+    // Written by copies from before the app was renamed from Enter Tray.
+    internal const string LegacyFileName = "EnterTray.settings.json";
     public int? Mode { get; set; }
     public int? Theme { get; set; }
     public int? X { get; set; }
     public int? Y { get; set; }
 }
 
-internal static class EnterTray
+internal static class MouseReturn
 {
     // Ordered by StartupMode. Keep --startup for existing hidden launches and installers.
     internal static readonly string[] StartupArguments = { "", "--startup-visible", "--startup-minimized", "--startup" };
@@ -51,6 +53,8 @@ internal static class EnterTray
         }
         bool exit = Array.IndexOf(args, "--exit") >= 0;
         bool firstInstance;
+        // These names date from Enter Tray. Keeping them lets a Mouse Return copy and an
+        // older Enter Tray copy see each other, so either one can close or show the other.
         using (var instance = new Mutex(true, @"Local\EnterTray.Instance", out firstInstance))
         using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\EnterTray.Show"))
         using (var quit = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\EnterTray.Exit"))
@@ -98,7 +102,8 @@ internal static class EnterTray
 
 internal sealed class TrayApp : ApplicationContext
 {
-    private const string Title = "Enter Tray";
+    private const string Title = "Mouse Return";
+    // Registry names from Enter Tray, kept so a renamed install keeps its settings and startup entry.
     private const string SettingsPath = @"Software\EnterTray";
     private const string RunPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunName = "EnterTray";
@@ -252,12 +257,12 @@ internal sealed class TrayApp : ApplicationContext
 
     private static string StartupCommand(StartupMode startup)
     {
-        return "\"" + Application.ExecutablePath + "\" " + EnterTray.StartupArguments[(int)startup];
+        return "\"" + Application.ExecutablePath + "\" " + MouseReturn.StartupArguments[(int)startup];
     }
 
     private static StartupMode GetStartupMode(string command)
     {
-        for (int i = 1; i < EnterTray.StartupArguments.Length; i++)
+        for (int i = 1; i < MouseReturn.StartupArguments.Length; i++)
             if (string.Equals(command, StartupCommand((StartupMode)i), StringComparison.OrdinalIgnoreCase))
                 return (StartupMode)i;
         return StartupMode.Off;
@@ -271,7 +276,7 @@ internal sealed class TrayApp : ApplicationContext
         }
         catch (InvalidOperationException)
         {
-            // The button is already gone: Enter Tray is exiting.
+            // The button is already gone: Mouse Return is exiting.
         }
     }
 
@@ -288,7 +293,7 @@ internal sealed class TrayApp : ApplicationContext
             Warn("Windows did not save the startup setting.");
     }
 
-    // If Enter Tray was set to start with Windows and then its folder was moved, the old
+    // If Mouse Return was set to start with Windows and then its folder was moved, the old
     // entry points at nothing. Point it here instead. A copy run from elsewhere while the
     // old one still exists (a test build, say) leaves the entry alone.
     private void RepairStartupPath()
@@ -299,7 +304,7 @@ internal sealed class TrayApp : ApplicationContext
         int end = command.IndexOf('"', 1);
         if (end > 1 && !File.Exists(command.Substring(1, end - 1)))
         {
-            int startupIndex = Array.IndexOf(EnterTray.StartupArguments, command.Substring(end + 1).Trim());
+            int startupIndex = Array.IndexOf(MouseReturn.StartupArguments, command.Substring(end + 1).Trim());
             if (startupIndex > 0)
                 TryWrite(RunPath, key => key.SetValue(RunName, StartupCommand((StartupMode)startupIndex)));
         }
@@ -313,7 +318,7 @@ internal sealed class TrayApp : ApplicationContext
         // from a program that is not, so say so instead of appearing to work.
         if (!selfElevated && Native.IsWindowElevated(target) == true)
         {
-            Warn("Enter Tray cannot press keys in a window that runs as administrator.");
+            Warn("Mouse Return cannot press keys in a window that runs as administrator.");
             return;
         }
         if (!Native.SendShortcut(shortcuts[mode]))
@@ -415,7 +420,7 @@ internal sealed class TrayApp : ApplicationContext
             if (button.IsDisposed)
                 return;
 
-            Version current = typeof(EnterTray).Assembly.GetName().Version;
+            Version current = typeof(MouseReturn).Assembly.GetName().Version;
             if (!release.IsNewerThan(current))
             {
                 MessageBox.Show("No update is available.\n\nThis copy: " + current.ToString(3)
@@ -427,7 +432,7 @@ internal sealed class TrayApp : ApplicationContext
             string installedDirectory = UpdateRelease.GetInstalledDirectory(Application.ExecutablePath);
             bool canInstall = installedDirectory != null && release.CanInstall;
             string action = canInstall ? "Install it now?" : "Open the release page to download it?";
-            DialogResult choice = MessageBox.Show("Enter Tray " + release.Version + " is available.\n\n" + action,
+            DialogResult choice = MessageBox.Show("Mouse Return " + release.Version + " is available.\n\n" + action,
                 Title, MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2);
             if (choice != DialogResult.Yes || button.IsDisposed)
                 return;
@@ -454,7 +459,7 @@ internal sealed class TrayApp : ApplicationContext
         catch (Exception error)
         {
             if (!button.IsDisposed)
-                MessageBox.Show("Enter Tray could not complete the update.\n\n" + error.Message, Title,
+                MessageBox.Show("Mouse Return could not complete the update.\n\n" + error.Message, Title,
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
@@ -498,10 +503,31 @@ internal sealed class TrayApp : ApplicationContext
     private void SavePortableSettings()
     {
         if (!TryWritePortableSettings(portableSettingsPath, portableSettings))
-            Warn("Enter Tray could not save " + PortableSettings.FileName + ". Check that its folder is writable.");
+            Warn("Mouse Return could not save " + PortableSettings.FileName + ". Check that its folder is writable.");
     }
 
     private static PortableSettings LoadPortableSettings(string path)
+    {
+        PortableSettings settings = ReadPortableSettings(path);
+        if (settings != null)
+            return settings;
+
+        // A copy that replaced Enter Tray in this folder takes over the file it left behind.
+        // Before that file existed, portable copies shared these values with the installed app.
+        settings = ReadPortableSettings(Path.Combine(Path.GetDirectoryName(path), PortableSettings.LegacyFileName))
+            ?? new PortableSettings
+            {
+                Mode = ReadSetting("Mode"),
+                Theme = ReadSetting("Theme", ParseTheme),
+                X = ReadSetting("X"),
+                Y = ReadSetting("Y")
+            };
+        TryWritePortableSettings(path, settings);
+        return settings;
+    }
+
+    // Null when there is no file; empty settings when it cannot be read.
+    private static PortableSettings ReadPortableSettings(string path)
     {
         try
         {
@@ -510,16 +536,7 @@ internal sealed class TrayApp : ApplicationContext
         }
         catch (FileNotFoundException)
         {
-            // Older portable copies shared these values with the installed app.
-            var settings = new PortableSettings
-            {
-                Mode = ReadSetting("Mode"),
-                Theme = ReadSetting("Theme", ParseTheme),
-                X = ReadSetting("X"),
-                Y = ReadSetting("Y")
-            };
-            TryWritePortableSettings(path, settings);
-            return settings;
+            return null;
         }
         catch (Exception error)
         {
@@ -662,7 +679,7 @@ internal sealed class TrayApp : ApplicationContext
 }
 
 // A blue square with a sharp white return arrow. The tray icon is drawn at run time at
-// the exact size Windows wants; make-icon.ps1 draws the same art into EnterTray.ico.
+// the exact size Windows wants; make-icon.ps1 draws the same art into MouseReturn.ico.
 internal static class IconArt
 {
     internal static Bitmap Draw(int size)
@@ -878,7 +895,7 @@ internal sealed class ModeList : NoActivateWindow
     internal ModeList(int dividerBefore)
     {
         this.dividerBefore = dividerBefore;
-        Text = "Enter Tray keystroke";
+        Text = "Mouse Return keystroke";
         AccessibleName = Text;
         outsideClick.Tick += CloseOnOutsideClick;
     }
@@ -1028,7 +1045,7 @@ internal sealed class ButtonWindow : NoActivateWindow
 
     internal ButtonWindow(Point location)
     {
-        Text = "Enter Tray";
+        Text = "Mouse Return";
         AccessibleName = Text;
         Font = baseFont;
         Size = new Size(ExpandedWidth, ButtonHeight);
@@ -1058,7 +1075,7 @@ internal sealed class ButtonWindow : NoActivateWindow
         }
 
         collapsed = value;
-        AccessibleDescription = collapsed ? "Click to expand Enter Tray. Drag to move it." : label;
+        AccessibleDescription = collapsed ? "Click to expand Mouse Return. Drag to move it." : label;
         ResizeForDpi(anchorRight);
         KeepOnScreen();
         Invalidate();

@@ -11,9 +11,9 @@ using Microsoft.Win32;
 
 internal sealed class UpdateRelease
 {
-    private const string Repository = "https://github.com/motormaroon/EnterTray";
-    private const string LatestRelease = "https://api.github.com/repos/motormaroon/EnterTray/releases/latest";
-    // Matches ProductId in installer/EnterTray.iss.
+    private const string Repository = "https://github.com/motormaroon/MouseReturn";
+    private const string LatestRelease = "https://api.github.com/repos/motormaroon/MouseReturn/releases/latest";
+    // Matches ProductId in installer/MouseReturn.iss, which keeps its Enter Tray id so installs upgrade in place.
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\EnterTray-3F6C2B1E-8A4D-4E57-9C0B-6D2E1A7F5B93_is1";
     private const string DigestPrefix = "sha256:";
     private const int MaxInstallerBytes = 32 * 1024 * 1024;
@@ -54,7 +54,7 @@ internal sealed class UpdateRelease
             || version.Build < 0 || version.Revision >= 0 || release.tag_name != "v" + version)
             throw new InvalidDataException("GitHub did not return a valid stable release.");
 
-        string name = "EnterTray-Setup-" + version + ".exe";
+        string name = "MouseReturn-Setup-" + version + ".exe";
         string url = Repository + "/releases/download/" + release.tag_name + "/" + name;
         Asset installer = Array.Find(release.assets ?? new Asset[0], asset =>
             asset != null && asset.name == name && asset.browser_download_url == url
@@ -74,7 +74,7 @@ internal sealed class UpdateRelease
                 if (string.IsNullOrWhiteSpace(directory))
                     return null;
 
-                string installedExe = Path.GetFullPath(Path.Combine(directory, "EnterTray.exe"));
+                string installedExe = Path.GetFullPath(Path.Combine(directory, "MouseReturn.exe"));
                 return string.Equals(installedExe, Path.GetFullPath(executable), StringComparison.OrdinalIgnoreCase)
                     ? Path.GetDirectoryName(installedExe) : null;
             }
@@ -107,7 +107,7 @@ internal sealed class UpdateRelease
                 throw new InvalidDataException("The installer did not match the GitHub release checksum.");
         }
 
-        string path = Path.Combine(Path.GetTempPath(), "EnterTray-Update-" + Guid.NewGuid().ToString("N") + ".exe");
+        string path = Path.Combine(Path.GetTempPath(), "MouseReturn-Update-" + Guid.NewGuid().ToString("N") + ".exe");
         using (FileStream file = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
             await file.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
         return path;
@@ -127,7 +127,7 @@ internal sealed class UpdateRelease
         // The inbox compiler's framework defaults can predate TLS 1.2.
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(30), MaxResponseContentBufferSize = MaxInstallerBytes };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("EnterTray");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("MouseReturn");
         return client;
     }
 

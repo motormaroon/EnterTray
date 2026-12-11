@@ -1,8 +1,8 @@
-# Draws EnterTray.ico from the same IconArt code the tray icon uses.
-# Run it again only if the icon's look changes; build.ps1 uses the saved EnterTray.ico.
+# Draws MouseReturn.ico from the same IconArt code the tray icon uses.
+# Run it again only if the icon's look changes; build.ps1 uses the saved MouseReturn.ico.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-$sources = (Join-Path $PSScriptRoot 'EnterTray.cs'), (Join-Path $PSScriptRoot 'UpdateRelease.cs')
+$sources = (Join-Path $PSScriptRoot 'MouseReturn.cs'), (Join-Path $PSScriptRoot 'UpdateRelease.cs')
 Add-Type -Path $sources -ReferencedAssemblies System.Drawing, System.Windows.Forms, System.Net.Http, System.Web.Extensions
 $artType = [AppDomain]::CurrentDomain.GetAssemblies() | ForEach-Object { $_.GetType('IconArt') } | Where-Object { $_ } | Select-Object -First 1
 $draw = $artType.GetMethod('Draw', [Reflection.BindingFlags]'NonPublic, Static')
@@ -30,5 +30,5 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
 }
 foreach ($image in $images) { $writer.Write($image) }
 $writer.Flush()
-[IO.File]::WriteAllBytes((Join-Path $PSScriptRoot 'EnterTray.ico'), $out.ToArray())
-Write-Output "Wrote $(Join-Path $PSScriptRoot 'EnterTray.ico') ($($sizes -join ', ') px)"
+[IO.File]::WriteAllBytes((Join-Path $PSScriptRoot 'MouseReturn.ico'), $out.ToArray())
+Write-Output "Wrote $(Join-Path $PSScriptRoot 'MouseReturn.ico') ($($sizes -join ', ') px)"
