@@ -17,17 +17,15 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Mouse Return")]
 [assembly: AssemblyProduct("Mouse Return")]
 [assembly: AssemblyDescription("A floating button that presses Enter in the window you are typing in")]
-[assembly: AssemblyVersion("1.6.0.0")]
-[assembly: AssemblyFileVersion("1.6.0.0")]
-[assembly: AssemblyInformationalVersion("1.6.0")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyInformationalVersion("1.0.0")]
 
 internal enum StartupMode { Off, Visible, Minimized, Hidden }
 
 internal sealed class PortableSettings
 {
     internal const string FileName = "MouseReturn.settings.json";
-    // Written by copies from before the app was renamed from Enter Tray.
-    internal const string LegacyFileName = "EnterTray.settings.json";
     public int? Mode { get; set; }
     public int? Theme { get; set; }
     public int? X { get; set; }
@@ -36,7 +34,7 @@ internal sealed class PortableSettings
 
 internal static class MouseReturn
 {
-    // Ordered by StartupMode. Keep --startup for existing hidden launches and installers.
+    // Ordered by StartupMode. --startup starts hidden in the tray.
     internal static readonly string[] StartupArguments = { "", "--startup-visible", "--startup-minimized", "--startup" };
 
     [STAThread]
@@ -53,11 +51,9 @@ internal static class MouseReturn
         }
         bool exit = Array.IndexOf(args, "--exit") >= 0;
         bool firstInstance;
-        // These names date from Enter Tray. Keeping them lets a Mouse Return copy and an
-        // older Enter Tray copy see each other, so either one can close or show the other.
-        using (var instance = new Mutex(true, @"Local\EnterTray.Instance", out firstInstance))
-        using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\EnterTray.Show"))
-        using (var quit = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\EnterTray.Exit"))
+        using (var instance = new Mutex(true, @"Local\MouseReturn.Instance", out firstInstance))
+        using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\MouseReturn.Show"))
+        using (var quit = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\MouseReturn.Exit"))
         {
             if (!firstInstance)
             {
@@ -103,13 +99,12 @@ internal static class MouseReturn
 internal sealed class TrayApp : ApplicationContext
 {
     private const string Title = "Mouse Return";
-    // Registry names from Enter Tray, kept so a renamed install keeps its settings and startup entry.
-    private const string SettingsPath = @"Software\EnterTray";
+    private const string SettingsPath = @"Software\MouseReturn";
     private const string RunPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string RunName = "EnterTray";
+    private const string RunName = "MouseReturn";
     private const int FirstZoomMode = 3;
 
-    // The index is saved in the registry and shared with ScreenEnter.
+    // The index is saved as "Mode".
     private readonly ToolStripMenuItem[] modes = {
         new ToolStripMenuItem("Plain Enter"),
         new ToolStripMenuItem("Shift+Enter"),
@@ -161,7 +156,7 @@ internal sealed class TrayApp : ApplicationContext
         mode = (portableSettings == null ? ReadSetting("Mode") : portableSettings.Mode) ?? 0;
         if (mode < 0 || mode >= modes.Length)
             mode = 0;
-        theme = (portableSettings == null ? ReadSetting("Theme", ParseTheme) : portableSettings.Theme) ?? 0;
+        theme = (portableSettings == null ? ReadSetting("Theme") : portableSettings.Theme) ?? 0;
         if (theme < 0 || theme >= themes.Length)
             theme = 0;
 
@@ -508,27 +503,6 @@ internal sealed class TrayApp : ApplicationContext
 
     private static PortableSettings LoadPortableSettings(string path)
     {
-        PortableSettings settings = ReadPortableSettings(path);
-        if (settings != null)
-            return settings;
-
-        // A copy that replaced Enter Tray in this folder takes over the file it left behind.
-        // Before that file existed, portable copies shared these values with the installed app.
-        settings = ReadPortableSettings(Path.Combine(Path.GetDirectoryName(path), PortableSettings.LegacyFileName))
-            ?? new PortableSettings
-            {
-                Mode = ReadSetting("Mode"),
-                Theme = ReadSetting("Theme", ParseTheme),
-                X = ReadSetting("X"),
-                Y = ReadSetting("Y")
-            };
-        TryWritePortableSettings(path, settings);
-        return settings;
-    }
-
-    // Null when there is no file; empty settings when it cannot be read.
-    private static PortableSettings ReadPortableSettings(string path)
-    {
         try
         {
             return new JavaScriptSerializer().Deserialize<PortableSettings>(File.ReadAllText(path))
@@ -536,7 +510,7 @@ internal sealed class TrayApp : ApplicationContext
         }
         catch (FileNotFoundException)
         {
-            return null;
+            return new PortableSettings(); // The first change writes the file.
         }
         catch (Exception error)
         {
@@ -579,17 +553,7 @@ internal sealed class TrayApp : ApplicationContext
         }
     }
 
-    private static int ParseTheme(object value)
-    {
-        // ScreenEnter saved the theme as a name in this same registry key.
-        if (Equals(value, "Light"))
-            return 1;
-        if (Equals(value, "Dark"))
-            return 0;
-        return Convert.ToInt32(value, CultureInfo.InvariantCulture);
-    }
-
-    private static int? ReadSetting(string name, Func<object, int> parse = null)
+    private static int? ReadSetting(string name)
     {
         try
         {
@@ -598,7 +562,7 @@ internal sealed class TrayApp : ApplicationContext
                 object value = key == null ? null : key.GetValue(name);
                 if (value == null)
                     return null;
-                return parse == null ? Convert.ToInt32(value, CultureInfo.InvariantCulture) : parse(value);
+                return Convert.ToInt32(value, CultureInfo.InvariantCulture);
             }
         }
         catch (Exception error)

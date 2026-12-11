@@ -13,8 +13,8 @@ internal sealed class UpdateRelease
 {
     private const string Repository = "https://github.com/motormaroon/MouseReturn";
     private const string LatestRelease = "https://api.github.com/repos/motormaroon/MouseReturn/releases/latest";
-    // Matches ProductId in installer/MouseReturn.iss, which keeps its Enter Tray id so installs upgrade in place.
-    private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\EnterTray-3F6C2B1E-8A4D-4E57-9C0B-6D2E1A7F5B93_is1";
+    // Matches ProductId in installer/MouseReturn.iss.
+    private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\MouseReturn-3FF15649-53D3-4B67-97D6-1DA565E3F405_is1";
     private const string DigestPrefix = "sha256:";
     private const int MaxInstallerBytes = 32 * 1024 * 1024;
     private readonly Asset installer;

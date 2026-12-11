@@ -4,15 +4,13 @@
 
 Mouse Return is a mouse-operated companion for speech-to-text tools. After you dictate, click the floating button to send **Enter**, **Shift+Enter**, or **Ctrl+Enter** to the active text field without reaching for the keyboard. Choose the keystroke your app uses to submit text or insert a line break.
 
-Mouse Return used to be called **Enter Tray**. Updating keeps your settings, and an installed Enter Tray updates itself to Mouse Return from **Check for updates**.
-
 ![Dark dropdown with all three Enter shortcuts above a divider and Ctrl+Plus and Ctrl+Minus below it](docs/screenshot.png)
 
 ## Get it
 
 Download one of these from the [Releases](../../releases) page. Both need Windows 10 (version 1703) or later and nothing else.
 
-- **MouseReturn-Setup-x.y.z.exe**: installs for you alone, without an administrator prompt, into `%LocalAppData%\Programs\MouseReturn` (an install upgraded from Enter Tray stays in `Programs\EnterTray`). It adds a Start menu entry and an uninstaller under **Settings > Apps > Installed apps**, and can start Mouse Return when you sign in.
+- **MouseReturn-Setup-x.y.z.exe**: installs for you alone, without an administrator prompt, into `%LocalAppData%\Programs\MouseReturn`. It adds a Start menu entry and an uninstaller under **Settings > Apps > Installed apps**, and can start Mouse Return when you sign in.
 - **MouseReturn-x.y.z.zip**: just the program. Unzip it anywhere and run `MouseReturn.exe`.
 
 The files are not code-signed yet, so Windows SmartScreen may warn the first time you run one: choose **More info**, then **Run anyway**.
@@ -67,13 +65,11 @@ To uninstall from the default location without a progress window:
 
 ## Settings
 
-The portable ZIP keeps the keystroke, theme, and button position in `MouseReturn.settings.json` next to `MouseReturn.exe`. Keep the file with the executable when you move the folder or replace the executable with a newer version. The first launch without a settings file copies any preferences from older versions into the file, including an `EnterTray.settings.json` left in the same folder by Enter Tray.
+The portable ZIP keeps the keystroke, theme, and button position in `MouseReturn.settings.json` next to `MouseReturn.exe`. Keep the file with the executable when you move the folder or replace the executable with a newer version.
 
-Installed copies keep preferences in `HKCU\Software\EnterTray` (named after Enter Tray, the app's old name). Uninstalling preserves those preferences for a later install. To clear them, delete that key.
+Installed copies keep preferences in `HKCU\Software\MouseReturn`. Uninstalling preserves those preferences for a later install. To clear them, delete that key.
 
-**Start with Windows** manages the Windows sign-in entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (value `EnterTray`, kept from the old name) for either edition. Uninstalling removes the entry when it belongs to that installation.
-
-Mouse Return reads the keystroke, theme and button position saved by ScreenEnter. If you switch using the installer, it preselects Start with Windows when ScreenEnter had it enabled and points the startup entry at Mouse Return when that option is selected.
+**Start with Windows** manages the Windows sign-in entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (value `MouseReturn`) for either edition. Uninstalling removes the entry when it belongs to that installation.
 
 ## Build it
 

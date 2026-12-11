@@ -1,6 +1,5 @@
 ; Mouse Return installer: per-user, no administrator prompt. Build it with release.ps1.
 ; The version comes from the built MouseReturn.exe, which takes it from MouseReturn.cs.
-; Mouse Return was called Enter Tray: the id, registry names and mutex keep that name so it upgrades in place.
 #define AppVersion GetStringFileInfo(AddBackslash(SourcePath) + "..\MouseReturn.exe", "ProductVersion")
 #if AppVersion == ""
   #error Build MouseReturn.exe first (build.ps1).
@@ -8,15 +7,13 @@
 
 ; /DInstallerTest builds a copy with its own name and id, so installer tests never touch a real install.
 #ifdef InstallerTest
-  #define ProductId "EnterTray-Installer-Test"
+  #define ProductId "MouseReturn-Installer-Test"
   #define ProductName "Mouse Return Installer Test"
-  #define LegacyProductName "Enter Tray Installer Test"
   #define OutputName "MouseReturn-Setup-Test"
   #define InstallFolder "MouseReturn-Installer-Test"
 #else
-  #define ProductId "EnterTray-3F6C2B1E-8A4D-4E57-9C0B-6D2E1A7F5B93"
+  #define ProductId "MouseReturn-3FF15649-53D3-4B67-97D6-1DA565E3F405"
   #define ProductName "Mouse Return"
-  #define LegacyProductName "Enter Tray"
   #define OutputName "MouseReturn-Setup-" + AppVersion
   #define InstallFolder "MouseReturn"
 #endif
@@ -50,12 +47,6 @@ SetupLogging=yes
 Name: "autostart"; Description: "Start Mouse Return when I sign in to Windows"; Flags: unchecked
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
-; An upgrade from Enter Tray leaves its exe and shortcuts pointing at nothing: remove them.
-[InstallDelete]
-Type: files; Name: "{app}\EnterTray.exe"
-Type: files; Name: "{autoprograms}\{#LegacyProductName}.lnk"
-Type: files; Name: "{autodesktop}\{#LegacyProductName}.lnk"
-
 [Files]
 Source: "..\MouseReturn.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -71,9 +62,9 @@ Filename: "{app}\MouseReturn.exe"; Description: "Start Mouse Return now"; Flags:
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
-  // Enter Tray's names, shared with the app (see MouseReturn.cs).
-  RunName = 'EnterTray';
-  InstanceMutex = 'Local\EnterTray.Instance';
+  // Shared with the app (see MouseReturn.cs).
+  RunName = 'MouseReturn';
+  InstanceMutex = 'Local\MouseReturn.Instance';
   StartHidden = '--startup';
   StartVisible = '--startup-visible';
   StartMinimized = '--startup-minimized';
