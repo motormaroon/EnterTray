@@ -17,9 +17,9 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Mouse Return")]
 [assembly: AssemblyProduct("Mouse Return")]
 [assembly: AssemblyDescription("A floating button that presses Enter in the window you are typing in")]
-[assembly: AssemblyVersion("1.5.1.0")]
-[assembly: AssemblyFileVersion("1.5.1.0")]
-[assembly: AssemblyInformationalVersion("1.5.1")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
+[assembly: AssemblyInformationalVersion("1.6.0")]
 
 internal enum StartupMode { Off, Visible, Minimized, Hidden }
 
