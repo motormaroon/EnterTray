@@ -68,10 +68,39 @@ const
   StartHidden = '--startup';
   StartVisible = '--startup-visible';
   StartMinimized = '--startup-minimized';
+  // The bar's window title (ButtonWindow in MouseReturn.cs).
+  BarTitle = 'Mouse Return';
+
+type
+  TWindowRect = record
+    Left, Top, Right, Bottom: Integer;
+  end;
 
 var
   WasRunning: Boolean;
+  RestartArguments: String;
   StartupTaskInitialized: Boolean;
+
+function IsWindowVisible(Wnd: HWND): Boolean;
+  external 'IsWindowVisible@user32.dll stdcall';
+function GetWindowRect(Wnd: HWND; var Rect: TWindowRect): Boolean;
+  external 'GetWindowRect@user32.dll stdcall';
+
+// How the running bar looks now, as the argument that starts it that way: hidden in the tray,
+// the full bar, or the small square icon the bar collapses to.
+function CurrentBarArguments: String;
+var
+  Bar: HWND;
+  Rect: TWindowRect;
+begin
+  Result := StartHidden;
+  Bar := FindWindowByWindowName(BarTitle);
+  if (Bar <> 0) and IsWindowVisible(Bar) then begin
+    Result := StartVisible;
+    if GetWindowRect(Bar, Rect) and (Rect.Right - Rect.Left < 2 * (Rect.Bottom - Rect.Top)) then
+      Result := StartMinimized;
+  end;
+end;
 
 function StartupCommand(const Arguments: String): String;
 begin
@@ -149,6 +178,7 @@ begin
     SyncStartupTask;
   WasRunning := CheckForMutexes(InstanceMutex);
   if WasRunning then begin
+    RestartArguments := CurrentBarArguments;
     ExtractTemporaryFile('MouseReturn.exe');
     if not CloseRunningCopy(ExpandConstant('{tmp}\MouseReturn.exe')) then
       Result := 'Mouse Return is still running. Exit it from its tray menu, then try again.';
@@ -165,9 +195,10 @@ begin
         RaiseException('Could not save the Start with Windows setting.');
     end else
       RegDeleteValue(HKCU, RunKey, RunName);
-    // A silent update puts back the copy it closed; otherwise the last page offers to start it.
+    // A silent update puts back the copy it closed, showing as it was; otherwise the last page
+    // offers to start it.
     if WasRunning and WizardSilent then
-      Exec(ExpandConstant('{app}\MouseReturn.exe'), StartHidden, '', SW_SHOWNORMAL, ewNoWait, Code);
+      Exec(ExpandConstant('{app}\MouseReturn.exe'), RestartArguments, '', SW_SHOWNORMAL, ewNoWait, Code);
   end;
 end;
 

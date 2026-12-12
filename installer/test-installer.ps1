@@ -76,6 +76,17 @@ try {
     Check (Wait-For { $c = Copies $installedExe; $c.Count -eq 1 -and $c[0].Id -ne $before }) 'upgrade closes the running copy and starts the new one'
     Check ((Run-Value) -eq $expectedRun) 'upgrade keeps Start with Windows'
 
+    # An update restarts the bar as it was: hidden in the tray, full, or collapsed to its icon.
+    foreach ($shown in '--startup', '--startup-visible', '--startup-minimized') {
+        & $installedExe --exit; Wait-For { (Copies $installedExe).Count -eq 0 } | Out-Null
+        Start-Process $installedExe -ArgumentList $shown
+        Wait-For { (Copies $installedExe).Count -eq 1 } | Out-Null
+        Start-Sleep -Milliseconds 500 # let the bar finish showing
+        Install 'inherit' ("restart" + $shown + ".log")
+        Check (Wait-For { $c = @(Get-CimInstance Win32_Process -Filter "Name='MouseReturn.exe'" |
+            Where-Object { $_.ExecutablePath -eq $installedExe }); $c.Count -eq 1 -and $c[0].CommandLine.EndsWith(' ' + $shown) }) "upgrade restarts a bar started with $shown the same way"
+    }
+
     foreach ($startupArg in '--startup-visible', '--startup-minimized') {
         $command = ('"' + $installedExe + '" ' + $startupArg)
         Set-ItemProperty $runKey -Name MouseReturn -Value $command
