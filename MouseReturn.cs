@@ -28,6 +28,7 @@ internal sealed class PortableSettings
     internal const string FileName = "MouseReturn.settings.json";
     public int? Mode { get; set; }
     public int? Theme { get; set; }
+    public int? IdleMinutes { get; set; }
     public int? X { get; set; }
     public int? Y { get; set; }
 }
@@ -122,6 +123,13 @@ internal sealed class TrayApp : ApplicationContext
         new ToolStripMenuItem("Dark"),
         new ToolStripMenuItem("Light")
     };
+    // Saved as "IdleMinutes": after this long without use the bar collapses to its icon, and
+    // after the same time again it hides in the tray, so nothing stays lit in one spot on an
+    // OLED screen. 0 turns it off.
+    private const int DefaultIdleMinutes = 10;
+    private readonly int[] idleChoices = { 0, 5, 10, 15, 30, 60 };
+    private readonly ToolStripMenuItem idleMenu = new ToolStripMenuItem("Tuck away when unused");
+    private readonly System.Windows.Forms.Timer idleTimer = new System.Windows.Forms.Timer { Interval = 5000 };
     private readonly ToolStripMenuItem visibility = new ToolStripMenuItem();
     private readonly ToolStripMenuItem autoStart = new ToolStripMenuItem("Start with Windows");
     private readonly ToolStripMenuItem[] startupItems = {
@@ -144,6 +152,9 @@ internal sealed class TrayApp : ApplicationContext
     private readonly PortableSettings portableSettings;
     private int mode;
     private int theme;
+    private int idleMinutes;
+    private int lastUsed = Environment.TickCount;
+    private bool idleCollapsed; // The idle timer, not the user, collapsed the bar.
 
     internal TrayApp(StartupMode startup, EventWaitHandle show, EventWaitHandle quit)
     {
@@ -159,6 +170,10 @@ internal sealed class TrayApp : ApplicationContext
         theme = (portableSettings == null ? ReadSetting("Theme") : portableSettings.Theme) ?? 0;
         if (theme < 0 || theme >= themes.Length)
             theme = 0;
+        idleMinutes = (portableSettings == null ? ReadSetting("IdleMinutes") : portableSettings.IdleMinutes)
+            ?? DefaultIdleMinutes;
+        if (idleMinutes < 0 || idleMinutes > 24 * 60)
+            idleMinutes = DefaultIdleMinutes;
 
         button = new ButtonWindow(RestoredPosition());
         button.SendPressed += Send;
@@ -166,6 +181,12 @@ internal sealed class TrayApp : ApplicationContext
         button.MenuPressed += ToggleList;
         button.DragStarted += list.HideList;
         button.Collapsed += list.HideList;
+        button.Collapsed += () => idleCollapsed = false;
+        // Pointing at or clicking the bar or its list counts as using it.
+        button.MouseMove += (sender, e) => MarkUsed();
+        button.MouseDown += (sender, e) => MarkUsed();
+        list.MouseMove += (sender, e) => MarkUsed();
+        list.MouseDown += (sender, e) => MarkUsed();
         button.PositionChanged += SavePosition;
         button.FormClosing += (sender, e) =>
         {
@@ -182,7 +203,7 @@ internal sealed class TrayApp : ApplicationContext
             if (button.IsShown)
                 HideButton();
             else
-                button.ShowAtSavedPosition();
+                ShowButton();
         };
         menu.Items.Add(visibility);
         var modeMenu = new ToolStripMenuItem("Keystroke");
@@ -203,6 +224,15 @@ internal sealed class TrayApp : ApplicationContext
             themeMenu.DropDownItems.Add(themeItems[i]);
         }
         menu.Items.Add(themeMenu);
+        foreach (int minutes in idleChoices)
+        {
+            int selected = minutes;
+            var item = new ToolStripMenuItem(minutes == 0 ? "Never" : "After " + IdleText(minutes));
+            item.Tag = minutes;
+            item.Click += (sender, e) => SetIdleMinutes(selected);
+            idleMenu.DropDownItems.Add(item);
+        }
+        menu.Items.Add(idleMenu);
         for (int i = 0; i < startupItems.Length; i++)
         {
             StartupMode selected = (StartupMode)i;
@@ -227,14 +257,14 @@ internal sealed class TrayApp : ApplicationContext
         tray.MouseClick += (sender, e) =>
         {
             if (e.Button == MouseButtons.Left)
-                button.ShowAtSavedPosition();
+                ShowButton();
         };
 
         // Another copy signals these events: to show the button, or (--exit) to close.
         // Windows waits on them for us; the callbacks hand the work to the UI thread.
         IntPtr created = button.Handle; // BeginInvoke needs the window to exist
         showWait = ThreadPool.RegisterWaitForSingleObject(show,
-            (state, timedOut) => OnUiThread(button.ShowAtSavedPosition), null, Timeout.Infinite, false);
+            (state, timedOut) => OnUiThread(ShowButton), null, Timeout.Infinite, false);
         exitWait = ThreadPool.RegisterWaitForSingleObject(quit,
             (state, timedOut) => OnUiThread(ExitThread), null, Timeout.Infinite, false);
 
@@ -243,11 +273,81 @@ internal sealed class TrayApp : ApplicationContext
 
         RepairStartupPath();
         RefreshMode();
+        RefreshIdle();
         ApplyTheme();
         if (startup == StartupMode.Minimized)
             button.SetCollapsed(true);
         if (startup != StartupMode.Hidden)
             button.ShowAtSavedPosition();
+        idleTimer.Tick += IdleTick;
+        idleTimer.Start();
+    }
+
+    private static string IdleText(int minutes)
+    {
+        if (minutes % 60 == 0)
+            return minutes == 60 ? "1 hour" : (minutes / 60) + " hours";
+        return minutes + " minutes";
+    }
+
+    private void MarkUsed()
+    {
+        lastUsed = Environment.TickCount;
+    }
+
+    // Show the bar from the tray, the menu or another copy. A bar the idle timer collapsed
+    // comes back full size, as the user left it.
+    private void ShowButton()
+    {
+        if (idleCollapsed)
+        {
+            idleCollapsed = false;
+            button.SetCollapsed(false);
+        }
+        MarkUsed();
+        button.ShowAtSavedPosition();
+    }
+
+    private void IdleTick(object sender, EventArgs e)
+    {
+        if (idleMinutes == 0 || !button.IsShown)
+            return;
+        // An open keystroke list or a drag in progress is use, even with the pointer elsewhere.
+        if (list.IsShown || Control.MouseButtons != MouseButtons.None && button.Bounds.Contains(Control.MousePosition))
+        {
+            MarkUsed();
+            return;
+        }
+        // Unchecked subtraction stays right when the tick count wraps after 49.7 days.
+        long idle = unchecked((uint)(Environment.TickCount - lastUsed));
+        long limit = idleMinutes * 60000L;
+        if (idle >= 2 * limit)
+            HideButton();
+        else if (idle >= limit && !button.IsCollapsed)
+        {
+            button.SetCollapsed(true);
+            idleCollapsed = true;
+        }
+    }
+
+    private void SetIdleMinutes(int minutes)
+    {
+        idleMinutes = minutes;
+        MarkUsed();
+        if (portableSettings != null)
+        {
+            portableSettings.IdleMinutes = minutes;
+            SavePortableSettings();
+        }
+        else if (!TryWrite(SettingsPath, key => key.SetValue("IdleMinutes", minutes)))
+            Warn("Windows did not save the auto-hide setting.");
+        RefreshIdle();
+    }
+
+    private void RefreshIdle()
+    {
+        foreach (ToolStripMenuItem item in idleMenu.DropDownItems)
+            item.Checked = (int)item.Tag == idleMinutes;
     }
 
     private static string StartupCommand(StartupMode startup)
@@ -630,6 +730,7 @@ internal sealed class TrayApp : ApplicationContext
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged; // a static event: unhook or leak
             showWait.Unregister(null);
             exitWait.Unregister(null);
+            idleTimer.Dispose();
             tray.Visible = false;
             tray.Dispose();
             icon.Dispose();
@@ -1049,6 +1150,8 @@ internal sealed class ButtonWindow : NoActivateWindow
         if (collapsed && Collapsed != null)
             Collapsed();
     }
+
+    internal bool IsCollapsed { get { return collapsed; } }
 
     internal void ShowAtSavedPosition()
     {

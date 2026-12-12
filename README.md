@@ -22,7 +22,7 @@ The files are not code-signed yet, so Windows SmartScreen may warn the first tim
 - **Drag** it by the `⠿` handle on the left. It remembers where you leave it.
 - Use the arrow beside the drag handle to collapse the bar toward the nearest side of the screen. Click the floating icon to expand the bar from the same end, or drag the icon to move it.
 - **×** hides it. Click the tray icon, or start Mouse Return again, to bring it back.
-- **Right-click the tray icon** to choose a keystroke, pick a **Theme**, set how Mouse Return starts with Windows, or exit.
+- **Right-click the tray icon** to choose a keystroke, pick a **Theme**, set when the bar tucks itself away, set how Mouse Return starts with Windows, or exit.
 - **Point at the tray icon** to see which keystroke the button sends.
 
 ![The collapsed floating button showing the square blue Mouse Return icon and sharp white return arrow](docs/screenshot-collapsed.png)
@@ -37,6 +37,8 @@ In the tray menu, **Start with Windows** controls what you see when you sign in.
 - Choose **Show full bar** to open the floating bar with all its controls.
 - Choose **Show minimized icon** to start with a small floating icon. Click it to expand the bar.
 - Choose **Keep hidden in tray** to start with just the system tray icon. Click it to show the floating bar.
+
+**Tuck away when unused** keeps the bar from sitting lit in one spot, which can burn into an OLED screen. After the time you choose without pointing at or clicking the bar, it collapses to its small icon; after the same time again, it hides in the tray. Click the tray icon to bring the full bar back. Choose **After 5 minutes**, **10 minutes** (the default), **15 minutes**, **30 minutes** or **1 hour**, or **Never** to keep it on screen.
 
 **Theme** is **Dark** (the default: white on black) or **Light** (black on white), and applies to the button, its list and the tray menu. Both keep every label at 7:1 contrast or better. In Windows' high-contrast mode, Mouse Return uses your high-contrast colours instead.
 
@@ -68,7 +70,7 @@ To uninstall from the default location without a progress window:
 
 ## Settings
 
-The portable ZIP keeps the keystroke, theme, and button position in `MouseReturn.settings.json` next to `MouseReturn.exe`. Keep the file with the executable when you move the folder or replace the executable with a newer version.
+The portable ZIP keeps the keystroke, theme, auto-hide time and button position in `MouseReturn.settings.json` next to `MouseReturn.exe`. Keep the file with the executable when you move the folder or replace the executable with a newer version.
 
 Installed copies keep preferences in `HKCU\Software\MouseReturn`. Uninstalling preserves those preferences for a later install. To clear them, delete that key.
 
